@@ -5,7 +5,7 @@
 `权限 → 实时取景 → 视觉/深度快照 → effect.js → Metal 特效与粒子 → 1080p/4K 录制 → 相册仅添加 → .fxpkg 导入/导出/分享`
 
 > **验证状态（请先读）**  
-> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #8（commit `123dd0a`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 17 tests, with 0 failures**（`** TEST SUCCEEDED **`）。新增的音效混流集成测试在模拟器上真实合成 H.264 视频 + WAV，音效通过 `AudioPostMixer` 导出后再次读取到视频/音频轨。运行页：https://github.com/holgooo/HandVFX/actions/runs/51577976835 。  
+> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #11（commit `28565c2`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 18 tests, with 0 failures**（`** TEST SUCCEEDED **`）。其中音效混流集成测试真实合成 H.264 视频 + WAV 后读出到混合音轨；粒子纹理测试用内置 `textures/spark.png` 驱动宿主 Metal 着色器，并在模拟器上从渲染输出读回非黑像素。运行页：https://github.com/holgooo/HandVFX/actions/runs/51579789973 。  
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -22,7 +22,7 @@
 - **内置效果**：`Resources/SampleEffects/` 下三个完整 `.fxpkg`：
   - `hollow-purple.fxpkg`：双手食指聚拢保持 0.30s → 蓄力 → 双掌快速推出（相对位移/速度 + 分离滞回）→ 一次发射；0.80s 冷却 + 脱离姿态 0.25s 才允许重新蓄力；粒子、Bloom、色散、扭曲、抖动与打包音频。
   - `neon-outline.fxpkg`：人像分割纹理 + Metal 边缘采样生成霓虹轮廓。
-  - `star-mask.fxpkg`：人脸边界/roll 驱动星轨面饰，脚本生成星屑粒子。
+  - `star-mask.fxpkg`：人脸边界/roll 驱动星轨面饰，脚本生成星屑粒子；粒子引用包内 `textures/spark.png` 图片纹理。
 - **效果库**：SwiftData 保存元数据、启用状态、参数记忆与草稿；首次启动安装内置包；复制（新 ID）、重命名、删除、恢复内置、启用/禁用；导出只包含有效包内容。
 - **导入校验**：归档 ≤20MB、解压总量 ≤80MB、单文件 ≤32MB、≤512 条目、压缩比门限、链接/分卷/加密/重复路径/大小写碰撞拒绝；固定文件白名单；资源扩展名与魔数；manifest 未知字段拒绝；JS 语法与 Metal 编译预检；暂存 → 确认 → 原子移入。
 - **系统集成**：导出 UTI `com.handvfx.fxpkg`（`public.zip-archive`）与文档类型；`.onOpenURL` 接收“用 App 打开”；系统分享面板；从“文件”选择。
@@ -31,7 +31,7 @@
 - **录制与相册**：HEVC 视频 + AAC 麦克风音频，`AVAssetWriter`；录制停止后把本次 `playSound` 的音频按触发偏移通过 `AVMutableComposition`/`AVAssetExportSession` 混入成片（失败保留原声）；计时、停止、封装、可播放性前检查、`PHPhotoLibrary` **仅添加**写入；保存失败保留本地成片并可重试；切后台/中断/权限变化停止并收尾。
 - **权限与审查模式**：相机按需请求；麦克风首次带声录制前请求，拒绝提供“去设置/静音录制/取消”；相册仅添加；设置页权限状态；“仅内置特效”本地审查模式（停用用户脚本、隐藏/禁用导入编辑入口、保留数据）。
 - **隐私**：`Resources/PrivacyInfo.xcprivacy`（不追踪、不收集、仅 UserDefaults CA92.1）；`Info.plist` 三条中文用途文案；无账号、无后端、无广告/分析 SDK、无自建上传通道。
-- **测试**：`Tests/` 下 6 个 XCTest 文件（共 17 项）：manifest 拒绝规则、ZIP 往返与非法包、内置包导出/检查/复制/SwiftData 往返、循环禁用静态校验、用真实 `hollow-purple.fxpkg` 的 JS 驱动状态机测试，以及音效混流集成冒烟测试。
+- **测试**：`Tests/` 下 7 个 XCTest 文件（共 18 项）：manifest 拒绝规则、ZIP 往返与非法包、内置包导出/检查/复制/SwiftData 往返、循环禁用静态校验、用真实 `hollow-purple.fxpkg` 的 JS 驱动状态机测试、音效混流集成冒烟测试，以及实际图片纹理粒子在 Metal 宿主着色器上的渲染回读测试。
 
 ### 必要项中尚未关闭的部分（不得宣称为已完成验收）
 
@@ -40,7 +40,7 @@
 | **R-01：真正强制的 4ms 硬中止** | 已加入源级循环/模板字符串拒绝，`while(true){}`、`for(;;){}` 等常见无限循环会在进入 JSC 前被拒绝；但通过递归、超大数组回调或慢内建仍可能超时，此时只有看门狗弃置运行时，**不能从外部强杀正在 JSC 中运行的线程**。 | 这是部分缓解，不等于关闭。仍需在 macOS/真机上做恶意脚本 PoC，并决定进一步静态限制或调整验收口径；不能把当前看门狗当作硬中止已通过。 |
 | **LiDAR 米制深度** | 未接入 `AVCaptureDepthDataOutput`/ARKit 深度；脚本只得到 `estimated2D` 回退。 | 实现 `depth` 可用路径与能力矩阵；当前 `TRK-03` 的真实 LiDAR 部分未完成。 |
 | **特效音效混入录制成片** | 已实现录制后混流：录制中把触发的内置音频按相对首帧偏移排队；停止后由 `AudioPostMixer` 用 `AVMutableComposition` + `AVAssetExportSession` 复制视频/麦克风轨并插入音效轨，混合失败回退原声文件。模拟器集成测试已通过。 | **真机未验证**：真实麦克风轨、实际手势触发时序、HEVC 4K 导出耗时、长录音大量音效与存储/热影响仍需测试；该实现会重编码成片，尚未做性能验收。 |
-| **粒子贴图** | `spawnParticle.texture` 会校验为已声明图片，但宿主粒子着色器目前只画程序化光点，未采样图片纹理；`effect.metal` 只绑定相机与分割 mask。 | 增加粒子图集绑定与资源纹理槽，或把 `texture` 标记为暂不支持。 |
+| **粒子贴图** | 已实现：`spawnParticle.texture` 的已声明图片由 `MTKTextureLoader` 载入宿主粒子着色器（最多 4 个图片槽）；内置星轨面具已使用 `textures/spark.png`。模拟器回读测试确认纹理路径能产生非黑输出；同时修复了粒子 alpha 双重乘算与加法混合未预乘的问题。 | **真机未验收**：GPU 画面是否正确/美观、透明边缘、4K 下纹理采样性能和不同图片格式仍需实机确认。 |
 | **性能/热/内存目标** | 未测。当前帧桥接/录制在 main actor 上做较多工作，不应假定达到 1080p60、4K60 零丢帧、CPU<60% 或 10 分钟热稳定。 | 真机 Release + Instruments 基线，随后把帧处理、脚本快照、编码移出主线程并池化资源。 |
 | **真机生命周期细节** | 有权限拒绝、中断通知、后台收尾、两轮相机自动恢复；未做真实来电/控制中心/旋转矩阵的完整测试。 | 按 AC-12 真机回归；尤其核对 `videoRotationAngle` 与接口方向/前后摄的组合。 |
 | **动态 `effect.metal` 审核边界** | 已有本地源码编译、仅用于固定渲染模板和审查模式；是否被 App Review 视为可执行动态代码仍有风险。 | 提交前按最新 2.5.2 与法务意见确认；必要时把自定义 shader 限制为更保守模板。 |
@@ -167,7 +167,7 @@ zip -r -X my-effect.fxpkg manifest.json effect.js effect.metal preview.mp4 asset
 - `ctx.face` / `ctx.body` / `ctx.segmentation` / `ctx.depth`：按效果 `permissions` 提供；`segmentation.sample(x,y)` 返回 `[0,1]`，`depth.source` 为 `lidar`/`estimated2D`/`none`（当前实现只有后两者），`depth.metric` 指示是否米制；
 - 命令（只是入队，宿主校验并在帧边界提交）：
   - `ctx.setUniform(key, value)`：`value` 为有限 number / boolean / `#RRGGBB[AA]` 颜色；颜色数组仅用于 `color`、`color2`。键白名单见下；
-  - `ctx.spawnParticle({x,y,vx,vy,life,size,color,endColor?,texture?})`：每帧最多 256 个、同时存活上限 4096；速度为归一化屏幕/秒；`texture` 只能引用清单中的图片（注：当前宿主粒子只程序化发光点，图片纹理采样尚未实现）；
+  - `ctx.spawnParticle({x,y,vx,vy,life,size,color,endColor?,texture?})`：每帧最多 256 个、同时存活上限 4096；速度为归一化屏幕/秒；`texture` 只能引用清单中的图片。宿主最多绑定 4 个图片槽，超出或未加载的图片不会生成粒子；纹理粒子使用白色乘色与 alpha 预乘加法混合；
   - `ctx.playSound("audio/your.m4a")`：必须为清单已声明的音频；每帧最多 4 次。预览会播放，录制文件当前不含合成后的特效音。
 - 一帧超过 **4ms**、`setup` 超过 **50ms**、每帧 uniform 超过 32 次、超量粒子/声音、NaN/Infinity 或未声明键/资源：丢弃该帧/候选，按安全错误禁用问题运行时并提示。看门狗无法强制抢占正在运行的 JSC 死循环，见 R-01。
 
