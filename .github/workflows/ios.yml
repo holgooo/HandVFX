@@ -60,3 +60,36 @@ jobs:
           path: |
             build.log
             test.log
+
+  device-sdk-compile:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Apple toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Compile Release for iPhone SDK without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project HandVFX.xcodeproj \
+            -scheme HandVFX \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedDataDevice \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee device-build.log
+
+      - name: Upload device SDK build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-device-sdk-build-log
+          if-no-files-found: ignore
+          path: device-build.log
