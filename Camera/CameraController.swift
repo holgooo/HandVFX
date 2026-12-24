@@ -176,16 +176,31 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     // MARK: - Configuration (sessionQueue only)
 
     private func configureSession() throws {
-        guard let device = AVCaptureDevice.default(
-            .builtInWideAngleCamera, for: .video,
-            position: currentPosition == .back ? .back : .front
-        ) else {
-            throw HandVFXError("相机不可用", "当前设备没有可用的摄像头")
+        let position: AVCaptureDevice.Position = currentPosition == .back ? .back : .front
+        var chosenDevice: AVCaptureDevice?
+        var chosenFormat: AVCaptureDevice.Format?
+
+        // Prefer the LiDAR depth camera only when this effect asks for depth and
+        // the requested video format exists on it. Otherwise keep the normal
+        // wide camera (and the estimated2D fallback); never fail recording just
+        // because a particular format cannot carry depth.
+        if depthRequested && currentPosition == .back,
+           let lidar = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back),
+           let lidarFormat = Self.matchingFormat(
+               for: lidar, width: currentFormat.width, height: currentFormat.height,
+               fps: currentFormat.fps, preferDepth: true
+           ),
+           !lidarFormat.supportedDepthDataFormats.isEmpty {
+            chosenDevice = lidar
+            chosenFormat = lidarFormat
+        } else if let wide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) {
+            chosenDevice = wide
+            chosenFormat = Self.matchingFormat(
+                for: wide, width: currentFormat.width, height: currentFormat.height,
+                fps: currentFormat.fps, preferDepth: depthRequested && currentPosition == .back
+            )
         }
-        guard let format = Self.matchingFormat(
-            for: device, width: currentFormat.width, height: currentFormat.height, fps: currentFormat.fps,
-            preferDepth: depthRequested && currentPosition == .back
-        ) else {
+        guard let device = chosenDevice, let format = chosenFormat else {
             throw HandVFXError("格式不支持", "当前摄像头不支持 \(currentFormat.shortTitle)")
         }
 
