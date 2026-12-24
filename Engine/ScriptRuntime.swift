@@ -452,8 +452,8 @@ final class ScriptRuntime: @unchecked Sendable {
     private struct PreparedContext {
         let context: JSContext
 
-        func runSetup(initialInput: ScriptFrameInput, allowedAssets: Set<String>) throws {
-            _ = try callFunction("__hf_setup", json: initialInput, allowedAssets: allowedAssets)
+        func runSetup(initialInput: ScriptFrameInput, allowedAssets: Set<String>) throws -> [ScriptCommand] {
+            return try callFunction("__hf_setup", json: initialInput, allowedAssets: allowedAssets)
         }
 
         func callFunction(_ name: String, json: ScriptFrameInput, allowedAssets: Set<String>) throws -> [ScriptCommand] {

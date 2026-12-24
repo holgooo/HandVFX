@@ -196,7 +196,7 @@ final class VisionTracker: @unchecked Sendable {
         var joints: [String: TrackedPoint] = [:]
         if let recognized = try? observation.recognizedPoints(.all) {
             for (name, point) in recognized where point.confidence > 0.15 {
-                joints[name.rawValue] = TrackedPoint(
+                joints[name.rawValue.rawValue] = TrackedPoint(
                     x: clamp01(Double(point.location.x)), y: clamp01(1 - Double(point.location.y)),
                     z: 0, confidence: Double(point.confidence)
                 )
