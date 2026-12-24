@@ -86,6 +86,7 @@ final class AppModel: ObservableObject {
     var effectStartedAt: TimeInterval = ProcessInfo.processInfo.systemUptime
     var lastEffectTime: Double?
     var latestTracking = TrackingSnapshot.empty
+    var latestLiDARDepth: (payload: DepthPayload, hostTime: TimeInterval)?
     var recordingStartHost: TimeInterval?
     var recordingIncludeAudio = false
     var recordingSoundEvents: [EffectSoundEvent] = []
@@ -291,6 +292,12 @@ final class AppModel: ObservableObject {
         cameraController.onAudio = { [weak self] packet in
             Task { @MainActor [weak self] in self?.handleAudioPacket(packet) }
         }
+        cameraController.onDepth = { [weak self] payload in
+            let received = ProcessInfo.processInfo.systemUptime
+            Task { @MainActor [weak self] in
+                self?.latestLiDARDepth = (payload, received)
+            }
+        }
         cameraController.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.handleCameraEvent(event) }
         }
@@ -359,7 +366,8 @@ final class AppModel: ObservableObject {
         if let manifest = activeManifest, let generation {
             let permissions = manifest.permissionSet
             if permissions.contains(.handPose) || permissions.contains(.face) ||
-                permissions.contains(.bodyPose) || permissions.contains(.segmentation) {
+                permissions.contains(.bodyPose) || permissions.contains(.segmentation) ||
+                permissions.contains(.depth) {
                 tracker.submit(packet: packet, permissions: permissions)
             }
             if runtimeStatus == .ready {
@@ -443,7 +451,11 @@ final class AppModel: ObservableObject {
             segmentation.ageMs = ageMs
         }
         var depth = DepthPayload.none
-        if fresh, tracking.depth.source != "none" {
+        if manifest?.permissionSet.contains(.depth) == true,
+           let lidar = latestLiDARDepth, now - lidar.hostTime <= 0.15 {
+            depth = lidar.payload
+            depth.ageMs = min(max(0, now - lidar.hostTime), 9999) * 1000
+        } else if fresh, tracking.depth.source != "none" {
             depth = tracking.depth
             depth.ageMs = ageMs
         }
@@ -620,6 +632,7 @@ final class AppModel: ObservableObject {
             renderer.clearEffect()
             return
         }
+        cameraController.setDepthEnabled(manifest.permissionSet.contains(.depth))
 
         let merged = mergedParams(for: manifest, saved: effect.savedParamValues)
         selectedEffectID = effect.id
@@ -667,9 +680,11 @@ final class AppModel: ObservableObject {
         runtimeNotice = nil
         runtimeStatus = .idle
         latestTracking = .empty
+        latestLiDARDepth = nil
         lastEffectTime = nil
         runtime.unload()
         renderer?.clearEffect()
+        cameraController.setDepthEnabled(false)
     }
 
     func mergedParams(for manifest: EffectManifest, saved: [String: ParamValue]) -> [String: ParamValue] {

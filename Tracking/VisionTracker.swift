@@ -40,6 +40,7 @@ final class VisionTracker: @unchecked Sendable {
         snapshot.timestamp = ProcessInfo.processInfo.systemUptime
         guard permissions.contains(.handPose) || permissions.contains(.face) ||
               permissions.contains(.bodyPose) || permissions.contains(.segmentation) else {
+            snapshot.depth = makeFallbackDepth(snapshot)
             return snapshot
         }
 

@@ -15,19 +15,22 @@ enum CameraEvent: Sendable {
     case failed(String)
 }
 
-final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, AVCaptureDepthDataOutputDelegate, @unchecked Sendable {
     let session = AVCaptureSession()
 
     private let sessionQueue = DispatchQueue(label: "com.handvfx.camera.session")
     private let videoQueue = DispatchQueue(label: "com.handvfx.camera.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "com.handvfx.camera.audio", qos: .userInitiated)
+    private let depthQueue = DispatchQueue(label: "com.handvfx.camera.depth", qos: .userInitiated)
     private let videoOutput = AVCaptureVideoDataOutput()
     private let audioOutput = AVCaptureAudioDataOutput()
+    private let depthOutput = AVCaptureDepthDataOutput()
 
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var audioRequested = false
     private var audioConfigured = false
+    private var depthRequested = false
     private var currentPosition: CameraFacing = .back
     private var currentFormat: CaptureFormat = .hd60
     private var currentOrientation: CaptureOrientation = .portrait
@@ -35,6 +38,7 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
 
     var onFrame: (@Sendable (FramePacket) -> Void)?
     var onAudio: (@Sendable (AudioPacket) -> Void)?
+    var onDepth: (@Sendable (DepthPayload) -> Void)?
     var onEvent: (@Sendable (CameraEvent) -> Void)?
 
     override init() {
@@ -59,14 +63,20 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         return CaptureFormat.all.filter { matchingFormat(for: device, width: $0.width, height: $0.height, fps: $0.fps) != nil }
     }
 
-    private static func matchingFormat(for device: AVCaptureDevice, width: Int, height: Int, fps: Int) -> AVCaptureDevice.Format? {
-        device.formats.first { format in
+    private static func matchingFormat(
+        for device: AVCaptureDevice, width: Int, height: Int, fps: Int, preferDepth: Bool = false
+    ) -> AVCaptureDevice.Format? {
+        let candidates = device.formats.filter { format in
             let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
             guard Int(dimensions.width) == width, Int(dimensions.height) == height else { return false }
             return format.videoSupportedFrameRateRanges.contains { range in
                 Double(fps) >= range.minFrameRate - 0.01 && Double(fps) <= range.maxFrameRate + 0.01
             }
         }
+        if preferDepth, let withDepth = candidates.first(where: { !$0.supportedDepthDataFormats.isEmpty }) {
+            return withDepth
+        }
+        return candidates.first
     }
 
     // MARK: - Session control
@@ -123,6 +133,24 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         }
     }
 
+    /// Depth is only attempted on the back camera when the active effect asks
+    /// for `.depth`. Without compatible hardware/formats the controller keeps
+    /// running and the script runtime receives the estimated2D fallback.
+    func setDepthEnabled(_ enabled: Bool) {
+        sessionQueue.async { [weak self] in
+            guard let self, self.depthRequested != enabled else { return }
+            self.depthRequested = enabled
+            guard self.configured else { return }
+            do {
+                try self.configureSession()
+                if !self.session.isRunning { self.session.startRunning() }
+                self.onEvent?(.started)
+            } catch {
+                self.onEvent?(.failed(error.localizedDescription))
+            }
+        }
+    }
+
     func enableAudio(completion: @escaping @Sendable (Bool) -> Void) {
         sessionQueue.async { [weak self] in
             guard let self else {
@@ -154,13 +182,27 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         ) else {
             throw HandVFXError("相机不可用", "当前设备没有可用的摄像头")
         }
-        guard let format = Self.matchingFormat(for: device, width: currentFormat.width, height: currentFormat.height, fps: currentFormat.fps) else {
+        guard let format = Self.matchingFormat(
+            for: device, width: currentFormat.width, height: currentFormat.height, fps: currentFormat.fps,
+            preferDepth: depthRequested && currentPosition == .back
+        ) else {
             throw HandVFXError("格式不支持", "当前摄像头不支持 \(currentFormat.shortTitle)")
+        }
+
+        var selectedDepthFormat: AVCaptureDevice.Format?
+        if depthRequested && currentPosition == .back {
+            let supported = format.supportedDepthDataFormats
+            selectedDepthFormat = supported.last(where: {
+                $0.formatDescription.mediaSubtype.rawValue == kCVPixelFormatType_DepthFloat16
+            }) ?? supported.first(where: {
+                $0.formatDescription.mediaSubtype.rawValue == kCVPixelFormatType_DepthFloat32
+            }) ?? supported.first
         }
 
         do {
             try device.lockForConfiguration()
             device.activeFormat = format
+            if let selectedDepthFormat { device.activeDepthDataFormat = selectedDepthFormat }
             let duration = CMTime(value: 1, timescale: CMTimeScale(currentFormat.fps))
             device.activeVideoMinFrameDuration = duration
             device.activeVideoMaxFrameDuration = duration
@@ -180,6 +222,7 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         removeCurrentInputs()
         if session.outputs.contains(where: { $0 === videoOutput }) { session.removeOutput(videoOutput) }
         if session.outputs.contains(where: { $0 === audioOutput }) { session.removeOutput(audioOutput) }
+        if session.outputs.contains(where: { $0 === depthOutput }) { session.removeOutput(depthOutput) }
         audioConfigured = false
         if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
         guard session.canAddInput(newVideoInput) else {
@@ -197,6 +240,14 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             throw HandVFXError("相机配置失败", "无法添加视频输出")
         }
         session.addOutput(videoOutput)
+        if depthRequested && currentPosition == .back && selectedDepthFormat != nil {
+            depthOutput.isFilteringEnabled = true
+            depthOutput.alwaysDiscardsLateDepthData = true
+            depthOutput.setSampleBufferDelegate(self, queue: depthQueue)
+            if session.canAddOutput(depthOutput) {
+                session.addOutput(depthOutput)
+            }
+        }
         if audioRequested { addAudioIfPossible() }
         session.commitConfiguration()
         updateVideoConnection()
@@ -232,14 +283,16 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     }
 
     private func updateVideoConnection() {
-        guard let connection = videoOutput.connection(with: .video) else { return }
-        if connection.isVideoMirroringSupported {
-            connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = currentPosition == .front
-        }
-        let angle = Self.videoRotationAngle(orientation: currentOrientation, facing: currentPosition)
-        if connection.isVideoRotationAngleSupported(angle) {
-            connection.videoRotationAngle = angle
+        for output in [videoOutput, depthOutput] as [AVCaptureOutput] {
+            guard let connection = output.connection(with: .video) else { continue }
+            if output === videoOutput, connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = currentPosition == .front
+            }
+            let angle = Self.videoRotationAngle(orientation: currentOrientation, facing: currentPosition)
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
         }
     }
 
@@ -262,6 +315,20 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         } else if output === audioOutput {
             onAudio?(AudioPacket(sampleBuffer))
         }
+    }
+
+    /// AVDepthData may arrive as Float16 depth or disparity. Convert to
+    /// float32 depth in meters, then downsample to the script's fixed grid.
+    func depthDataOutput(
+        _ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData,
+        timestamp: CMTime, connection: AVCaptureConnection
+    ) {
+        let converted = depthData.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)
+        guard let payload = DepthFrameSampler.payload(
+            fromDepthBuffer: converted.depthDataMap,
+            metric: converted.depthDataAccuracy == .absolute
+        ) else { return }
+        onDepth?(payload)
     }
 
     // MARK: - Session notifications
