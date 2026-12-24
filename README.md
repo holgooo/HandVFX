@@ -5,7 +5,7 @@
 `权限 → 实时取景 → 视觉/深度快照 → effect.js → Metal 特效与粒子 → 1080p/4K 录制 → 相册仅添加 → .fxpkg 导入/导出/分享`
 
 > **验证状态（请先读）**  
-> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #11（commit `28565c2`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 18 tests, with 0 failures**（`** TEST SUCCEEDED **`）。其中音效混流集成测试真实合成 H.264 视频 + WAV 后读出到混合音轨；粒子纹理测试用内置 `textures/spark.png` 驱动宿主 Metal 着色器，并在模拟器上从渲染输出读回非黑像素。运行页：https://github.com/holgooo/HandVFX/actions/runs/51579789973 。  
+> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #15（commit `f5ed4fc`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 19 tests, with 0 failures**（`** TEST SUCCEEDED **`）。测试包含音效混流、粒子纹理渲染回读，以及对 Float32 米制深度缓冲的 32×24 降采样。运行页：https://github.com/holgooo/HandVFX/actions/runs/51581725264 。  
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -16,7 +16,7 @@
 
 - **相机**：后置默认、前后切换、1080p/4K × 30/60 支持探测；`AVCaptureSession` + `AVCaptureVideoDataOutput`，`alwaysDiscardsLateVideoFrames = true`；连接旋转角、前摄镜像；按所选媒体格式设置摄像头；麦克风输入通过 `AVCaptureAudioDataOutput`。
 - **识别**：Vision 手部 21 点（最多 2 只手）、人脸边界与分组合成关键点、人体骨架、人像分割；Core Image 缩放至长边 ≤1280 / 短边 ≤720 后交给复用的 `VNSequenceRequestHandler`；输入带时间、置信度与 150ms 过期判定。
-- **深度回退**：始终向脚本提供 `estimated2D` 相对深度网格，`metric = false`；无可用主体时为 `none`。
+- **深度**：当清单声明 `depth` 权限、使用后摄且当前视频格式可用时，优先选择 `.builtInLiDARDepthCamera`，通过 `AVCaptureDepthDataOutput` 获取深度，转换为 Float32 米制深度缓冲并降采样为 32×24 网格（`source = "lidar"`，`metric` 按系统 accuracy 标记）。前摄、非 LiDAR 设备或格式不支持时自动保留 `estimated2D` 相对深度回退；`estimated2D` 为 16×16、`metric = false`，无可用主体时为 `none`。
 - **Metal 管线**：相机/特效 pass → 宿主粒子 pass → 后处理 pass；Bloom、色散、屏幕扭曲、抖动由 `post.*` uniform 驱动；预览与录制使用**同一帧渲染输出**，只是目标尺寸不同（预览 1080p，录制 1080p/4K）。
 - **脚本运行时**：每个效果独立 `JSContext`；`export function` 被受控去掉；只注入 `ctx` 纯 JSON 数据与 JS 侧命令队列；锁定 `eval/Function/WebAssembly/fetch/…`；**源级拒绝显式 `while/for/do` 与模板字符串**（常见恶意无限循环在加载前失败）；`onFrame` 4ms、`setup` 50ms 的看门狗 + 返回后测时（加载预检同时检查首帧 4ms）；每帧命令计数与数值/颜色/资源白名单校验；超时/错误会丢弃命令并停止应用。
 - **内置效果**：`Resources/SampleEffects/` 下三个完整 `.fxpkg`：
@@ -31,14 +31,14 @@
 - **录制与相册**：HEVC 视频 + AAC 麦克风音频，`AVAssetWriter`；录制停止后把本次 `playSound` 的音频按触发偏移通过 `AVMutableComposition`/`AVAssetExportSession` 混入成片（失败保留原声）；计时、停止、封装、可播放性前检查、`PHPhotoLibrary` **仅添加**写入；保存失败保留本地成片并可重试；切后台/中断/权限变化停止并收尾。
 - **权限与审查模式**：相机按需请求；麦克风首次带声录制前请求，拒绝提供“去设置/静音录制/取消”；相册仅添加；设置页权限状态；“仅内置特效”本地审查模式（停用用户脚本、隐藏/禁用导入编辑入口、保留数据）。
 - **隐私**：`Resources/PrivacyInfo.xcprivacy`（不追踪、不收集、仅 UserDefaults CA92.1）；`Info.plist` 三条中文用途文案；无账号、无后端、无广告/分析 SDK、无自建上传通道。
-- **测试**：`Tests/` 下 7 个 XCTest 文件（共 18 项）：manifest 拒绝规则、ZIP 往返与非法包、内置包导出/检查/复制/SwiftData 往返、循环禁用静态校验、用真实 `hollow-purple.fxpkg` 的 JS 驱动状态机测试、音效混流集成冒烟测试，以及实际图片纹理粒子在 Metal 宿主着色器上的渲染回读测试。
+- **测试**：`Tests/` 下 8 个 XCTest 文件（共 19 项）：manifest 拒绝规则、ZIP 往返与非法包、内置包导出/检查/复制/SwiftData 往返、循环禁用静态校验、用真实 `hollow-purple.fxpkg` 的 JS 驱动状态机测试、音效混流集成冒烟测试、实际图片纹理粒子在 Metal 宿主着色器上的渲染回读测试，以及米制 Float32 深度缓冲降采样测试。
 
 ### 必要项中尚未关闭的部分（不得宣称为已完成验收）
 
 | 项目 | 当前状态 | 影响 / 下一步 |
 |---|---|---|
 | **R-01：真正强制的 4ms 硬中止** | 已加入源级循环/模板字符串拒绝，`while(true){}`、`for(;;){}` 等常见无限循环会在进入 JSC 前被拒绝；但通过递归、超大数组回调或慢内建仍可能超时，此时只有看门狗弃置运行时，**不能从外部强杀正在 JSC 中运行的线程**。 | 这是部分缓解，不等于关闭。仍需在 macOS/真机上做恶意脚本 PoC，并决定进一步静态限制或调整验收口径；不能把当前看门狗当作硬中止已通过。 |
-| **LiDAR 米制深度** | 未接入 `AVCaptureDepthDataOutput`/ARKit 深度；脚本只得到 `estimated2D` 回退。 | 实现 `depth` 可用路径与能力矩阵；当前 `TRK-03` 的真实 LiDAR 部分未完成。 |
+| **LiDAR 米制深度** | 已实现采集/转发源码：`depth` 权限触发后摄优先使用 `.builtInLiDARDepthCamera` + `AVCaptureDepthDataOutput`，转换并降采样 32×24 米制网格；无硬件或格式不匹配回退 `estimated2D`。合成 Float32 深度缓冲的降采样测试已在模拟器通过。 | **真机未验收**：iPhone 18 Pro 上的实际相机格式选择、深度/视频时间同步、旋转后的 32×24 坐标、数值精度与帧率仍需实测；因此 `TRK-03` 不能仅凭模拟器测试宣称验收通过。 |
 | **特效音效混入录制成片** | 已实现录制后混流：录制中把触发的内置音频按相对首帧偏移排队；停止后由 `AudioPostMixer` 用 `AVMutableComposition` + `AVAssetExportSession` 复制视频/麦克风轨并插入音效轨，混合失败回退原声文件。模拟器集成测试已通过。 | **真机未验证**：真实麦克风轨、实际手势触发时序、HEVC 4K 导出耗时、长录音大量音效与存储/热影响仍需测试；该实现会重编码成片，尚未做性能验收。 |
 | **粒子贴图** | 已实现：`spawnParticle.texture` 的已声明图片由 `MTKTextureLoader` 载入宿主粒子着色器（最多 4 个图片槽）；内置星轨面具已使用 `textures/spark.png`。模拟器回读测试确认纹理路径能产生非黑输出；同时修复了粒子 alpha 双重乘算与加法混合未预乘的问题。 | **真机未验收**：GPU 画面是否正确/美观、透明边缘、4K 下纹理采样性能和不同图片格式仍需实机确认。 |
 | **性能/热/内存目标** | 未测。当前帧桥接/录制在 main actor 上做较多工作，不应假定达到 1080p60、4K60 零丢帧、CPU<60% 或 10 分钟热稳定。 | 真机 Release + Instruments 基线，随后把帧处理、脚本快照、编码移出主线程并池化资源。 |
@@ -96,7 +96,7 @@ HandVFX/
 ├─ HandVFX.xcodeproj/             # 经典 pbxproj + 共享 Scheme
 ├─ App/                           # 入口、RootView、AppModel、录制/库动作扩展
 ├─ Camera/                        # CameraController：采集、格式、旋转、音频输入
-├─ Tracking/                      # VisionTracker：手/脸/人体/分割、720p 降采样、2D 深度回退
+├─ Tracking/                      # VisionTracker：手/脸/人体/分割；DepthFrameSampler：LiDAR 深度降采样；2D 深度回退
 ├─ Engine/                        # Renderer、HostShaders.metal、ScriptRuntime、MetalPreviewView
 ├─ Effects/                       # ZIP、.fxpkg 校验/暂存、EffectRepository
 ├─ Editor/                        # 参数面板、脚本编辑器
@@ -164,7 +164,7 @@ zip -r -X my-effect.fxpkg manifest.json effect.js effect.metal preview.mp4 asset
 - `ctx.hands[]`：最多 2 只，每只 `{id,handedness,confidence,palm,scale,points[21],ageMs}`；
   - 点顺序：`wrist`，然后 `thumb/index/middle/ring/little` 各 `MCP,PIP,DIP,TIP`；`indexTip` 是索引 **8**；
   - 坐标是展示画面归一化 `x∈[0,1] 向右, y∈[0,1] 向下`；缺失点的 `confidence=0`；
-- `ctx.face` / `ctx.body` / `ctx.segmentation` / `ctx.depth`：按效果 `permissions` 提供；`segmentation.sample(x,y)` 返回 `[0,1]`，`depth.source` 为 `lidar`/`estimated2D`/`none`（当前实现只有后两者），`depth.metric` 指示是否米制；
+  - `ctx.face` / `ctx.body` / `ctx.segmentation` / `ctx.depth`：按效果 `permissions` 提供；`segmentation.sample(x,y)` 返回 `[0,1]`，`depth.source` 为 `lidar`/`estimated2D`/`none`；LiDAR 可用时为 32×24 米制值，回退时为 16×16 相对值，`depth.metric` 指示是否米制；
 - 命令（只是入队，宿主校验并在帧边界提交）：
   - `ctx.setUniform(key, value)`：`value` 为有限 number / boolean / `#RRGGBB[AA]` 颜色；颜色数组仅用于 `color`、`color2`。键白名单见下；
   - `ctx.spawnParticle({x,y,vx,vy,life,size,color,endColor?,texture?})`：每帧最多 256 个、同时存活上限 4096；速度为归一化屏幕/秒；`texture` 只能引用清单中的图片。宿主最多绑定 4 个图片槽，超出或未加载的图片不会生成粒子；纹理粒子使用白色乘色与 alpha 预乘加法混合；
@@ -234,8 +234,8 @@ fragment float4 fx_fragment(
 
 ## 6. 测试与验收下一步
 
-1. 在 macOS/Xcode 首次编译，修复 Swift 6 并发/可用性诊断；然后运行 `HandVFXTests`。
+1. 模拟器 Debug 构建与 19 项 `HandVFXTests` 已在 GitHub Actions 的 macOS runner 通过；真机上仍需检查 Release、签名和实际 API/并发行为。
 2. 真机逐项执行 PRD 第 8.1 节 AC-01–AC-15；本工程尚未收集任何性能/热/泄漏证据。
-3. 先关闭 R-01（恶意 `while(true){}`、内存/命令配额脚本），再测 LiDAR、音效混录、贴图绑定和 4K60/10 分钟热稳定。
+3. R-01 仍需关闭；在真机实测 LiDAR 深度、音效混录、纹理粒子和 4K60/10 分钟热稳定。
 4. Instruments：Time Profiler / Metal System Trace / Allocations / Leaks；重点看主线程上的帧桥接、`Renderer.renderFrame` 同步等待、逐帧 `Task` 与脚本 JSON 编解码开销。
 5. 记录真实设备（主力机 iPhone 18 Pro / iOS 27；无 LiDAR 兼容机）与系统版本；未测项目不要写入通过报告。
