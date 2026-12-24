@@ -193,9 +193,9 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         if depthRequested && currentPosition == .back {
             let supported = format.supportedDepthDataFormats
             selectedDepthFormat = supported.last(where: {
-                $0.formatDescription.mediaSubtype.rawValue == kCVPixelFormatType_DepthFloat16
+                CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat16
             }) ?? supported.first(where: {
-                $0.formatDescription.mediaSubtype.rawValue == kCVPixelFormatType_DepthFloat32
+                CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_DepthFloat32
             }) ?? supported.first
         }
 
@@ -243,7 +243,7 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         if depthRequested && currentPosition == .back && selectedDepthFormat != nil {
             depthOutput.isFilteringEnabled = true
             depthOutput.alwaysDiscardsLateDepthData = true
-            depthOutput.setSampleBufferDelegate(self, queue: depthQueue)
+            depthOutput.setDelegate(self, callbackQueue: depthQueue)
             if session.canAddOutput(depthOutput) {
                 session.addOutput(depthOutput)
             }
@@ -284,7 +284,8 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
 
     private func updateVideoConnection() {
         for output in [videoOutput, depthOutput] as [AVCaptureOutput] {
-            guard let connection = output.connection(with: .video) else { continue }
+            let mediaType: AVMediaType = output === videoOutput ? .video : .depthData
+            guard let connection = output.connection(with: mediaType) else { continue }
             if output === videoOutput, connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = currentPosition == .front
