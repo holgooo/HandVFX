@@ -23,6 +23,7 @@
 		6883DFD4B2D7AC2460AE3D37 /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01263AE5A869A848D8CF0887 /* ZipArchive.swift */; };
 		8499749D0615F1707F932015 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E5F275F8AAC0CF4998FA6B9 /* EditorView.swift */; };
 		83C704CB7833D2DA6607B81E /* ParamPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CE697846007B943E3D53B8E /* ParamPanelView.swift */; };
+		B9E1CE872CE8895462586612 /* AudioPostMixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E4EE99B47DF1BDF5B85D03 /* AudioPostMixer.swift */; };
 		417F25143989F1DA111206CB /* PhotoSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCF9F0AF53D5A8684FB19EC4 /* PhotoSaver.swift */; };
 		9667277FD28AF17126BD9A5B /* VideoRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E5032303F269341B586997 /* VideoRecorder.swift */; };
 		058773F11A406F9C4ED97728 /* EffectManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01448C448F5D7ADACAECA0F0 /* EffectManifest.swift */; };
@@ -73,6 +74,7 @@
 		01263AE5A869A848D8CF0887 /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
 		9E5F275F8AAC0CF4998FA6B9 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
 		8CE697846007B943E3D53B8E /* ParamPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParamPanelView.swift; sourceTree = "<group>"; };
+		B2E4EE99B47DF1BDF5B85D03 /* AudioPostMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPostMixer.swift; sourceTree = "<group>"; };
 		CCF9F0AF53D5A8684FB19EC4 /* PhotoSaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoSaver.swift; sourceTree = "<group>"; };
 		D9E5032303F269341B586997 /* VideoRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoRecorder.swift; sourceTree = "<group>"; };
 		01448C448F5D7ADACAECA0F0 /* EffectManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectManifest.swift; sourceTree = "<group>"; };
@@ -123,7 +125,7 @@
 		D9EE146D61DB24F0808A7F5E /* Engine */ = {isa = PBXGroup; children = (E253AF4805FE19022F4115BF, 36353E2E611943C5A3909A72, E1B6A00138D622F392CA3211, CAD0D05F72A99AB40F7D84D1, 0180EB044B5B7864DA386308,); path = Engine; sourceTree = "<group>"; };
 		09888FD54F2624FD06471817 /* Effects */ = {isa = PBXGroup; children = (F567FEBA03AF1C1A5EE4D682, 0E879AB5E2C162159B65919F, 01263AE5A869A848D8CF0887,); path = Effects; sourceTree = "<group>"; };
 		E52031518F082EF24063321C /* Editor */ = {isa = PBXGroup; children = (9E5F275F8AAC0CF4998FA6B9, 8CE697846007B943E3D53B8E,); path = Editor; sourceTree = "<group>"; };
-		231D2344FB39F153CAA4B576 /* Recording */ = {isa = PBXGroup; children = (CCF9F0AF53D5A8684FB19EC4, D9E5032303F269341B586997,); path = Recording; sourceTree = "<group>"; };
+		231D2344FB39F153CAA4B576 /* Recording */ = {isa = PBXGroup; children = (B2E4EE99B47DF1BDF5B85D03, CCF9F0AF53D5A8684FB19EC4, D9E5032303F269341B586997,); path = Recording; sourceTree = "<group>"; };
 		A1C86A29E589D48EC70B6A32 /* Models */ = {isa = PBXGroup; children = (01448C448F5D7ADACAECA0F0, E16FA41EBCCF6EBC23EB9266, A1CA52A5B56AD8910C5BE6FB,); path = Models; sourceTree = "<group>"; };
 		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 4DD888FA5792A0BCA2D190CB, 8A6B3830E7F7CB843D4F3290, C4873AE03F0CE1725CA10ACA, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
@@ -247,6 +249,7 @@
 				6883DFD4B2D7AC2460AE3D37 /* ZipArchive.swift in Sources */,
 				8499749D0615F1707F932015 /* EditorView.swift in Sources */,
 				83C704CB7833D2DA6607B81E /* ParamPanelView.swift in Sources */,
+				B9E1CE872CE8895462586612 /* AudioPostMixer.swift in Sources */,
 				417F25143989F1DA111206CB /* PhotoSaver.swift in Sources */,
 				9667277FD28AF17126BD9A5B /* VideoRecorder.swift in Sources */,
 				058773F11A406F9C4ED97728 /* EffectManifest.swift in Sources */,

@@ -88,6 +88,7 @@ final class AppModel: ObservableObject {
     var latestTracking = TrackingSnapshot.empty
     var recordingStartHost: TimeInterval?
     var recordingIncludeAudio = false
+    var recordingSoundEvents: [EffectSoundEvent] = []
     var recoveryAttempts = 0
     var recoveryTask: Task<Void, Never>?
     var paramSaveTask: Task<Void, Never>?
@@ -553,12 +554,19 @@ final class AppModel: ObservableObject {
     private func playAssetSound(_ path: String) {
         guard let repository, let effect = effects.first(where: { $0.id == selectedEffectID }) else { return }
         let url = repository.packageURL(for: effect).appendingPathComponent("assets/" + path)
-        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
-        player.prepareToPlay()
-        player.play()
-        audioPlayers.append(player)
-        if audioPlayers.count > 8 {
-            audioPlayers.removeFirst(audioPlayers.count - 8)
+        if isRecording, let start = recordingStartHost {
+            // Schedule the bundled sound into the post-roll mix instead of
+            // playing it through the speaker where the microphone could
+            // capture it a second time.
+            let offset = max(0, ProcessInfo.processInfo.systemUptime - start)
+            recordingSoundEvents.append(EffectSoundEvent(url: url, offset: offset))
+        } else if !isRecording, let player = try? AVAudioPlayer(contentsOf: url) {
+            player.prepareToPlay()
+            player.play()
+            audioPlayers.append(player)
+            if audioPlayers.count > 8 {
+                audioPlayers.removeFirst(audioPlayers.count - 8)
+            }
         }
     }
 

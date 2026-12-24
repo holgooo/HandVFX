@@ -101,6 +101,7 @@ extension AppModel {
         recordingIncludeAudio = audio
         recordingIsSilent = !audio
         recordingStartHost = nil
+        recordingSoundEvents = []
         recordingElapsed = 0
         runtimeNotice = nil
         isRecording = true
@@ -127,17 +128,43 @@ extension AppModel {
 
     private func handleRecorderFinished(_ result: Result<URL, HandVFXError>) {
         recorder = nil
-        isFinalizing = false
         recordingStartHost = nil
         switch result {
         case .success(let url):
-            pendingRecordingURL = url
-            Task { [weak self] in
-                await self?.saveRecordingToPhotos(url: url)
+            let events = recordingSoundEvents
+            recordingSoundEvents = []
+            if events.isEmpty {
+                finishPreparedRecording(url)
+            } else {
+                // Export a mixed copy off the recording path; the last valid
+                // microphone-only file remains available if mixing fails.
+                Task { [weak self] in
+                    do {
+                        let mixed = try await AudioPostMixer.mix(videoURL: url, events: events)
+                        self?.finishPreparedRecording(mixed, removeOriginal: url)
+                    } catch {
+                        self?.finishPreparedRecording(url)
+                        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        self?.showToast("\(message)；已保留原声成片")
+                    }
+                }
             }
         case .failure(let error):
+            isFinalizing = false
+            recordingSoundEvents = []
             pendingRecordingURL = nil
             alert = IdentifiedMessage(title: error.title, message: error.message + "\n没有产生可保存的成片，请重新录制。")
+        }
+    }
+
+    private func finishPreparedRecording(_ url: URL, removeOriginal: URL? = nil) {
+        isFinalizing = false
+        pendingRecordingURL = url
+        if let removeOriginal {
+            try? FileManager.default.removeItem(at: removeOriginal)
+        }
+        Task { [weak self] in
+            await self?.saveRecordingToPhotos(url: url)
         }
     }
 
