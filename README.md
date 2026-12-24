@@ -5,7 +5,7 @@
 `权限 → 实时取景 → 视觉/深度快照 → effect.js → Metal 特效与粒子 → 1080p/4K 录制 → 相册仅添加 → .fxpkg 导入/导出/分享`
 
 > **验证状态（请先读）**  
-> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #15（commit `f5ed4fc`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 19 tests, with 0 failures**（`** TEST SUCCEEDED **`）。测试包含音效混流、粒子纹理渲染回读，以及对 Float32 米制深度缓冲的 32×24 降采样。运行页：https://github.com/holgooo/HandVFX/actions/runs/51581725264 。  
+> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #17（commit `6eca059`）在 GitHub 托管的 `macos-latest` 上完成两个任务：**iOS 模拟器 Debug 构建 + `xcodebuild test`：Executed 19 tests, with 0 failures**；以及 **iPhone SDK（generic iOS device）Release 无签名编译成功**（`** BUILD SUCCEEDED **`）。这不是签名安装或真机运行；真机仍待验收。运行页：https://github.com/holgooo/HandVFX/actions/runs/51582673179 。  
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -47,6 +47,19 @@
 | **P1 可选项** | 无障碍细化、动态字体全覆盖、草稿文件系统镜像（当前草稿在 SwiftData 字段）、App Store 文案最终稿等未展开。 | 按用户要求后补；不影响本轮必要链路优先。 |
 
 ## 2. 构建
+
+### R-01 决策记录（实现边界，不是验收通过）
+
+当前 JSC 运行时的保护是：独立上下文/队列、循环与模板字符串静态拒绝、命令配额、每帧 4ms/初始化 50ms 预算检查、超时后停止应用并禁用效果。它**不能强制抢占一个正在 JavaScriptCore 中执行的任意 JS 调用**。`JSContext` 公共 API 没有安全中断执行的方法；社区所知的 `JSContextGroupSetExecutionTimeLimit` 属于私有头文件 API，已有 App Store 审核拒绝案例，因此没有用于本工程。弃置 `ScriptRuntime` 只阻止后续帧，旧线程可能在递归/巨大数组回调/慢内建中继续运行。
+
+下一步需要产品/技术负责人选一个方向，再改 PRD 验收口径或运行时架构：
+
+1. **接受受限脚本子集方案**：把 R-01 验收改为“无显式循环 + 配额 + 看门狗禁用效果”，明确不保证 4ms 强制抢占（改动小，但当前 PRD 的硬中止条款不能标通过）；
+2. **换成可证明终止的声明式/受限 DSL**：放弃泛用 JS 写法，由宿主解释和计步（可保证预算，但需要重写脚本契约与内置效果）；
+3. **隔离到可终止的内容进程**：需要另评估 WKWebView/内容进程 IPC 延迟，几乎不可能满足逐帧 4ms；
+4. 私有 JSC API 不可接受（审核风险）。
+
+在得到决定之前，R-01 继续按未关闭的 P0 发布门处理，不以现有看门狗冒充硬中止。
 
 ### 前提
 
