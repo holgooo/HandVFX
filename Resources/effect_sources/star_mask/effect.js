@@ -45,7 +45,8 @@ export function onFrame(ctx) {
       life: 0.45 + Math.random() * 0.45,
       size: 0.005 + Math.random() * 0.008 * Math.max(0.5, strength),
       color: "#FFFFFF",
-      endColor: ctx.params.color
+      endColor: ctx.params.color,
+      texture: "textures/spark.png"
     });
   }
 }

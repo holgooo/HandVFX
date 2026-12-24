@@ -45,6 +45,7 @@
 		104E16577DCD308E678E5D04 /* GestureStateMachineTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 09CD506093FF961F218EC86B /* GestureStateMachineTests.swift */; };
 		4FBB5FCD0FB4089FFAA995F7 /* ManifestTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = F5D77520E215A09AE4E84096 /* ManifestTests.swift */; };
 		06BA08ECF80458E68E7E13D9 /* PackageTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 66B6F1EF01F3E04DC2368EC0 /* PackageTests.swift */; };
+		82EA3BBA862326C08C439C76 /* RendererTextureTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 79BF3BC7ECA0FDAA50AD8F24 /* RendererTextureTests.swift */; };
 		7609A850C4F8ECE8B5741C6A /* ScriptRuntimeTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = AF5547ABB6B6670CE2939587 /* ScriptRuntimeTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -97,6 +98,7 @@
 		09CD506093FF961F218EC86B /* GestureStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureStateMachineTests.swift; sourceTree = "<group>"; };
 		F5D77520E215A09AE4E84096 /* ManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestTests.swift; sourceTree = "<group>"; };
 		66B6F1EF01F3E04DC2368EC0 /* PackageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackageTests.swift; sourceTree = "<group>"; };
+		79BF3BC7ECA0FDAA50AD8F24 /* RendererTextureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RendererTextureTests.swift; sourceTree = "<group>"; };
 		AF5547ABB6B6670CE2939587 /* ScriptRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptRuntimeTests.swift; sourceTree = "<group>"; };
 		84337AD8D27FCD69AF2C4FC2 /* HandVFX.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandVFX.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DFDED23FA58339F9273F6C84 /* HandVFXTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HandVFXTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -131,7 +133,7 @@
 		A1C86A29E589D48EC70B6A32 /* Models */ = {isa = PBXGroup; children = (01448C448F5D7ADACAECA0F0, E16FA41EBCCF6EBC23EB9266, A1CA52A5B56AD8910C5BE6FB,); path = Models; sourceTree = "<group>"; };
 		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 4DD888FA5792A0BCA2D190CB, 8A6B3830E7F7CB843D4F3290, C4873AE03F0CE1725CA10ACA, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
-		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 6BE7F1C2AF7D0151AE8B4529, 09CD506093FF961F218EC86B, F5D77520E215A09AE4E84096, 66B6F1EF01F3E04DC2368EC0, AF5547ABB6B6670CE2939587, ); path = Tests; sourceTree = "<group>"; };
+		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 6BE7F1C2AF7D0151AE8B4529, 09CD506093FF961F218EC86B, F5D77520E215A09AE4E84096, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, ); path = Tests; sourceTree = "<group>"; };
 		2F3A6B1E78F896718625FF06 /* Products */ = {isa = PBXGroup; children = (84337AD8D27FCD69AF2C4FC2 /* HandVFX.app */, DFDED23FA58339F9273F6C84 /* HandVFXTests.xctest */); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -277,6 +279,7 @@
 				104E16577DCD308E678E5D04 /* GestureStateMachineTests.swift in Sources */,
 				4FBB5FCD0FB4089FFAA995F7 /* ManifestTests.swift in Sources */,
 				06BA08ECF80458E68E7E13D9 /* PackageTests.swift in Sources */,
+				82EA3BBA862326C08C439C76 /* RendererTextureTests.swift in Sources */,
 				7609A850C4F8ECE8B5741C6A /* ScriptRuntimeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

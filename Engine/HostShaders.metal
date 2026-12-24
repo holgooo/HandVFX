@@ -28,12 +28,14 @@ struct ParticleInstance {
     float size;
     float alpha;
     float4 color;
+    float4 textureAndPadding; // x: particle texture slot, -1 for procedural dot
 };
 
 struct ParticleVertexOut {
     float4 position [[position]];
     float2 local;
     float4 color;
+    float textureIndex;
 };
 
 static inline float2 hf_fullscreen_position(uint vertexID) {
@@ -155,12 +157,34 @@ vertex ParticleVertexOut particle_vertex(
     out.local = corner;
     out.color = particle.color;
     out.color.a *= particle.alpha;
+    out.textureIndex = particle.textureAndPadding.x;
     return out;
 }
 
-fragment float4 particle_fragment(ParticleVertexOut in [[stage_in]]) {
+fragment float4 particle_fragment(
+    ParticleVertexOut in [[stage_in]],
+    texture2d<float> particleTex0 [[texture(0)]],
+    texture2d<float> particleTex1 [[texture(1)]],
+    texture2d<float> particleTex2 [[texture(2)]],
+    texture2d<float> particleTex3 [[texture(3)]],
+    sampler texSampler [[sampler(0)]]
+) {
     float radius = length(in.local);
+    if (in.textureIndex > -0.5) {
+        // Metal texture origin is top-left; local.y is positive toward the top
+        // of the particle quad.
+        float2 uv = float2(in.local.x * 0.5 + 0.5, 0.5 - in.local.y * 0.5);
+        float4 tex = particleTex0.sample(texSampler, uv);
+        if (in.textureIndex > 0.5) { tex = particleTex1.sample(texSampler, uv); }
+        if (in.textureIndex > 1.5) { tex = particleTex2.sample(texSampler, uv); }
+        if (in.textureIndex > 2.5) { tex = particleTex3.sample(texSampler, uv); }
+        float edge = smoothstep(1.0, 0.93, radius);
+        float alpha = tex.a * in.color.a * edge;
+        // Additive pass uses source factor one, so premultiply here.
+        return float4(tex.rgb * in.color.rgb * alpha, alpha);
+    }
     float alpha = smoothstep(1.0, 0.0, radius);
     float core = pow(max(0.0, 1.0 - radius), 2.0);
-    return float4(in.color.rgb * (0.65 + core), in.color.a * alpha);
+    float outAlpha = in.color.a * alpha;
+    return float4(in.color.rgb * (0.65 + core) * outAlpha, outAlpha);
 }

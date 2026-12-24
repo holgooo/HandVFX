@@ -25,6 +25,7 @@ struct ParticleGPU {
     var size: Float
     var alpha: Float
     var color: SIMD4<Float>
+    var textureAndPadding: SIMD4<Float>
 }
 
 struct RendererError: LocalizedError, Sendable {
@@ -48,6 +49,7 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
     private let particlePipeline: MTLRenderPipelineState
     private let postPipeline: MTLRenderPipelineState
     private let zeroMask: MTLTexture
+    private let particleFallbackTexture: MTLTexture
 
     private var effectPipeline: MTLRenderPipelineState?
     private var effectTexture: MTLTexture?
@@ -60,6 +62,8 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
 
     private(set) var uniforms = EffectUniforms()
     private var particles: [ParticleState] = []
+    private var particleTextures: [MTLTexture] = []
+    private var particleTextureSlots: [String: Int] = [:]
 
     weak var previewView: MTKView?
     private(set) var loadedEffectID: String?
@@ -74,6 +78,7 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
         var size: Float
         var startColor: SIMD4<Float>
         var endColor: SIMD4<Float>
+        var textureIndex: Int32
     }
 
     init?(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
@@ -146,6 +151,20 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
                 )
             }
 
+            let fallbackDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false
+            )
+            fallbackDescriptor.usage = [.shaderRead]
+            fallbackDescriptor.storageMode = .shared
+            guard let particleFallbackTexture = device.makeTexture(descriptor: fallbackDescriptor) else { return nil }
+            var fallbackPixel: [UInt8] = [255, 255, 255, 255]
+            withUnsafeBytes(of: &fallbackPixel) { raw in
+                particleFallbackTexture.replace(
+                    region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0,
+                    withBytes: raw.baseAddress!, bytesPerRow: 4
+                )
+            }
+
             self.device = device
             self.commandQueue = queue
             self.defaultLibrary = library
@@ -156,6 +175,7 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
             self.postPipeline = post
             self.particlePipeline = particle
             self.zeroMask = zeroMask
+            self.particleFallbackTexture = particleFallbackTexture
             super.init()
         } catch {
             return nil
@@ -195,6 +215,33 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
         uniforms = EffectUniforms()
         uniforms.time = SIMD4<Float>(0, 0, 1, 1)
         particles.removeAll(keepingCapacity: true)
+        particleTextures.removeAll(keepingCapacity: false)
+        particleTextureSlots.removeAll(keepingCapacity: false)
+    }
+
+    /// Loads up to four particle image assets into host shader texture slots.
+    /// Paths match manifest `assets` (for example `textures/spark.png`).
+    func loadParticleTextures(packageRoot: URL, assetPaths: [String]) throws {
+        let loader = MTKTextureLoader(device: device)
+        let options: [MTKTextureLoader.Option: Any] = [
+            .SRGB: false,
+            .origin: MTKTextureLoader.Origin.topLeft,
+        ]
+        var loaded: [MTLTexture] = []
+        var slots: [String: Int] = [:]
+        for path in assetPaths where EffectPackageRules.assetKind(for: path) == .image {
+            guard loaded.count < 4 else { break }
+            let url = packageRoot.appendingPathComponent("assets/" + path)
+            do {
+                let texture = try loader.newTexture(URL: url, options: options)
+                slots[path] = loaded.count
+                loaded.append(texture)
+            } catch {
+                throw RendererError(message: "无法加载粒子纹理 \(path)：\(error.localizedDescription)")
+            }
+        }
+        particleTextures = loaded
+        particleTextureSlots = slots
     }
 
     // MARK: - Uniforms, particles and script commands
@@ -282,9 +329,17 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
         guard particles.count < 4096 else { return }
         guard let start = Self.color(spec.color) else { return }
         let end = spec.endColor.flatMap { Self.color($0) } ?? SIMD4<Float>(start.x, start.y, start.z, 0)
+        let textureIndex: Int32
+        if let texture = spec.texture {
+            guard let slot = particleTextureSlots[texture] else { return }
+            textureIndex = Int32(slot)
+        } else {
+            textureIndex = -1
+        }
         particles.append(ParticleState(
             x: Float(spec.x), y: Float(spec.y), vx: Float(spec.vx), vy: Float(spec.vy),
-            age: 0, life: Float(spec.life), size: Float(spec.size), startColor: start, endColor: end
+            age: 0, life: Float(spec.life), size: Float(spec.size),
+            startColor: start, endColor: end, textureIndex: textureIndex
         ))
     }
 
@@ -347,6 +402,13 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
             effectEncoder.setRenderPipelineState(particlePipeline)
             effectEncoder.setVertexBuffer(buffer, offset: 0, index: 0)
             effectEncoder.setVertexBytes(&viewport, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            effectEncoder.setFragmentSamplerState(sampler, index: 0)
+            for slot in 0..<4 {
+                effectEncoder.setFragmentTexture(
+                    slot < particleTextures.count ? particleTextures[slot] : particleFallbackTexture,
+                    index: slot
+                )
+            }
             effectEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuParticles.count)
         }
         effectEncoder.endEncoding()
@@ -386,7 +448,8 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
             let alpha = sin(progress * .pi) * color.w
             return ParticleGPU(
                 position: SIMD2<Float>(particle.x, particle.y), size: particle.size,
-                alpha: alpha, color: SIMD4<Float>(color.x, color.y, color.z, alpha)
+                alpha: alpha, color: SIMD4<Float>(color.x, color.y, color.z, alpha),
+                textureAndPadding: SIMD4<Float>(Float(particle.textureIndex), 0, 0, 0)
             )
         }
     }

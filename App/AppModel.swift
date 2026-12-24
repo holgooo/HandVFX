@@ -604,7 +604,11 @@ final class AppModel: ObservableObject {
         do {
             shader = try repository.loadShader(for: effect)
             try renderer.loadEffect(id: effect.id, metalSource: shader)
+            try renderer.loadParticleTextures(
+                packageRoot: repository.packageURL(for: effect), assetPaths: manifest.assets
+            )
         } catch {
+            renderer.clearEffect()
             alert = IdentifiedMessage(
                 title: "效果未能加载",
                 message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
