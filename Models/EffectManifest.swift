@@ -248,7 +248,7 @@ enum ManifestValidator {
               let current = numericVersion(EffectPackageRules.appVersion, componentCount: 2) else {
             throw ManifestValidationError(message: "minAppVersion 必须为 MAJOR.MINOR，例如 1.0")
         }
-        guard required <= current else {
+        guard required.lexicographicallyPrecedes(current) || required == current else {
             throw ManifestValidationError(message: "此效果需要 HandVFX \(manifest.minAppVersion) 或更高版本")
         }
         guard manifest.entry == "effect.js" else {

@@ -442,8 +442,8 @@ final class AppModel: ObservableObject {
             segmentation.ageMs = ageMs
         }
         var depth = DepthPayload.none
-        if fresh, let snapshotDepth = tracking.depth, snapshotDepth.source != "none" {
-            depth = snapshotDepth
+        if fresh, tracking.depth.source != "none" {
+            depth = tracking.depth
             depth.ageMs = ageMs
         }
         let oriented = format.orientedSize(portrait: orientation.isPortrait)
