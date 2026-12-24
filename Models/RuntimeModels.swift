@@ -141,6 +141,7 @@ struct TrackingSnapshot: @unchecked Sendable {
     var face: FaceObservation?
     var body: BodyObservation?
     var segmentation: SegmentationRuntime?
+    var depth: DepthPayload = .none
     var timestamp: TimeInterval = 0
 
     static let empty = TrackingSnapshot()
