@@ -1,0 +1,726 @@
+import Foundation
+import SwiftUI
+import Combine
+@preconcurrency import AVFoundation
+@preconcurrency import Photos
+import UIKit
+
+enum EffectRuntimeStatus: Equatable {
+    case idle
+    case loading
+    case ready
+    case failed(String)
+}
+
+struct EditorSession: Identifiable {
+    let id = UUID()
+    let effectID: String
+    let effectName: String
+}
+
+struct ExportedShare: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct ScriptSaveOutcome {
+    let success: Bool
+    let message: String
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    // MARK: - Published UI state
+
+    @Published var cameraAccess: AVAuthorizationStatus
+    @Published var microphoneAccess: AVAuthorizationStatus
+    @Published var photoAccess: PHAuthorizationStatus
+    @Published var effects: [InstalledEffect] = []
+    @Published var selectedEffectID: String?
+    @Published var paramValues: [String: ParamValue] = [:]
+    @Published var facing: CameraFacing = .back
+    @Published var format: CaptureFormat = .hd60
+    @Published var availableFormats: [CaptureFormat] = CaptureFormat.all
+    @Published var orientation: CaptureOrientation = .portrait
+    @Published var isSessionRunning = false
+    @Published var isRecording = false
+    @Published var isPreparingRecording = false
+    @Published var isFinalizing = false
+    @Published var isSaving = false
+    @Published var recordingElapsed: TimeInterval = 0
+    @Published var recordingIsSilent = false
+    @Published var runtimeStatus: EffectRuntimeStatus = .idle
+    @Published var runtimeNotice: String?
+    @Published var cameraMessage: String?
+    @Published var alert: IdentifiedMessage?
+    @Published var toast: String?
+    @Published var pendingImport: InspectedPackage?
+    @Published var editorSession: EditorSession?
+    @Published var shareFile: ExportedShare?
+    @Published var showMicrophonePrompt = false
+    @Published var isLibraryPresented = false
+    @Published var isSettingsPresented = false
+    @Published var isParamSheetPresented = false
+    @Published var pendingRecordingURL: URL?
+    @Published var reviewMode: Bool {
+        didSet {
+            guard oldValue != reviewMode else { return }
+            UserDefaults.standard.set(reviewMode, forKey: Self.reviewModeKey)
+            applyReviewModeChange()
+        }
+    }
+
+    // MARK: - Services and private runtime state
+
+    let repository: EffectRepository?
+    let renderer: Renderer?
+    let cameraController = CameraController()
+    let tracker = VisionTracker()
+    var runtime = ScriptRuntime()
+    var recorder: VideoRecorder?
+
+    var activeManifest: EffectManifest?
+    var generation: UUID?
+    var pendingLoadGeneration: UUID?
+    var previousEffectID: String?
+    var effectStartedAt: TimeInterval = ProcessInfo.processInfo.systemUptime
+    var lastEffectTime: Double?
+    var latestTracking = TrackingSnapshot.empty
+    var recordingStartHost: TimeInterval?
+    var recordingIncludeAudio = false
+    var recoveryAttempts = 0
+    var recoveryTask: Task<Void, Never>?
+    var paramSaveTask: Task<Void, Never>?
+    var toastTask: Task<Void, Never>?
+    var audioPlayers: [AVAudioPlayer] = []
+    var bootstrapped = false
+
+    static let reviewModeKey = "handvfx.reviewMode"
+
+    // MARK: - Init
+
+    init() {
+        cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+        microphoneAccess = AVCaptureDevice.authorizationStatus(for: .audio)
+        photoAccess = PhotoSaver.authorizationStatus()
+        reviewMode = UserDefaults.standard.bool(forKey: Self.reviewModeKey)
+        repository = try? EffectRepository()
+        renderer = Renderer()
+        configureCameraCallbacks()
+        configureTrackerCallbacks()
+        configureRuntimeCallbacks(for: runtime)
+    }
+
+    // MARK: - Bootstrap and lifecycle
+
+    func bootstrap() {
+        guard !bootstrapped else { return }
+        bootstrapped = true
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        guard let repository else {
+            alert = IdentifiedMessage(
+                title: "本地特效库不可用",
+                message: "无法打开 Application Support 中的 HandVFX 数据目录。请检查设备存储后重试。"
+            )
+            return
+        }
+        do {
+            try repository.bootstrapBuiltIns()
+            try reloadEffects()
+        } catch {
+            alert = IdentifiedMessage(title: "内置效果初始化失败", message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+        refreshPermissions()
+        refreshOrientation()
+        refreshAvailableFormats(preferHD60: true)
+        if cameraAccess == .authorized { startCameraIfAuthorized() }
+        let preferred = effects.first(where: { $0.isBuiltIn && $0.enabled && $0.id.contains("hollow-purple") })
+            ?? effects.first(where: { $0.enabled && (!reviewMode || $0.isBuiltIn) })
+        if let preferred, let manifest = preferred.manifest {
+            startActivation(preferred, manifest: manifest, previousID: nil)
+        }
+    }
+
+    func reloadEffects() throws {
+        guard let repository else { return }
+        effects = try repository.fetchEffects()
+    }
+
+    func requestCameraAccess() {
+        if cameraAccess == .denied || cameraAccess == .restricted {
+            openSystemSettings()
+            return
+        }
+        let current = cameraAccess
+        if current == .authorized {
+            startCameraIfAuthorized()
+            return
+        }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.cameraAccess = granted ? .authorized : .denied
+                if granted {
+                    self.bootstrapIfNeeded()
+                    self.startCameraIfAuthorized()
+                }
+            }
+        }
+    }
+
+    private func bootstrapIfNeeded() {
+        if !bootstrapped { bootstrap() }
+    }
+
+    func openSystemSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    func refreshPermissions() {
+        let newCamera = AVCaptureDevice.authorizationStatus(for: .video)
+        let wasAuthorized = cameraAccess == .authorized
+        cameraAccess = newCamera
+        microphoneAccess = AVCaptureDevice.authorizationStatus(for: .audio)
+        photoAccess = PhotoSaver.authorizationStatus()
+        if wasAuthorized, newCamera != .authorized {
+            if isRecording || isPreparingRecording { stopRecording() }
+            cameraController.stop()
+            isSessionRunning = false
+            cameraMessage = "相机权限已更改，请重新授权。"
+        }
+    }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            refreshPermissions()
+            refreshOrientation()
+            if cameraAccess == .authorized {
+                if !isRecording, !isPreparingRecording, !isFinalizing {
+                    startCameraIfAuthorized()
+                }
+            }
+        case .background:
+            persistParamsNow()
+            recoveryTask?.cancel()
+            if isRecording { stopRecording() }
+            cameraController.stop()
+            isSessionRunning = false
+        case .inactive:
+            persistParamsNow()
+        @unknown default:
+            break
+        }
+    }
+
+    func refreshOrientation() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let scene else { return }
+        let newOrientation: CaptureOrientation
+        switch scene.interfaceOrientation {
+        case .portrait: newOrientation = .portrait
+        case .portraitUpsideDown: newOrientation = .portraitUpsideDown
+        case .landscapeLeft: newOrientation = .landscapeLeft
+        case .landscapeRight: newOrientation = .landscapeRight
+        @unknown default: newOrientation = .portrait
+        }
+        guard newOrientation != orientation else { return }
+        orientation = newOrientation
+        // The recording orientation stays locked from the first frame to stop.
+        if !isRecording, !isFinalizing {
+            cameraController.updateOrientation(newOrientation)
+        }
+    }
+
+    // MARK: - Camera configuration
+
+    func startCameraIfAuthorized() {
+        guard cameraAccess == .authorized else { return }
+        refreshAvailableFormats(preferHD60: true)
+        if let lastEffectTime {
+            effectStartedAt = ProcessInfo.processInfo.systemUptime - lastEffectTime
+        }
+        cameraController.start(
+            position: facing, format: format, orientation: orientation,
+            audioEnabled: microphoneAccess == .authorized
+        )
+    }
+
+    func refreshAvailableFormats(preferHD60: Bool = false) {
+        let supported = CameraController.supportedFormats(for: facing)
+        guard !supported.isEmpty else {
+            availableFormats = [format]
+            return
+        }
+        availableFormats = supported
+        if !supported.contains(format) {
+            if preferHD60, let hd = supported.first(where: { $0 == .hd60 }) {
+                format = hd
+            } else {
+                format = supported.first ?? .hd60
+            }
+        }
+    }
+
+    func switchCamera() {
+        guard !isRecording, !isFinalizing, !isPreparingRecording else { return }
+        persistParamsNow()
+        facing = facing == .back ? .front : .back
+        refreshAvailableFormats(preferHD60: true)
+        if cameraAccess == .authorized {
+            cameraController.reconfigure(position: facing, format: format, orientation: orientation)
+        }
+    }
+
+    func setFormat(_ newFormat: CaptureFormat) {
+        guard !isRecording, !isFinalizing, !isPreparingRecording, availableFormats.contains(newFormat), newFormat != format else { return }
+        persistParamsNow()
+        format = newFormat
+        if cameraAccess == .authorized {
+            cameraController.reconfigure(position: facing, format: format, orientation: orientation)
+        }
+    }
+
+    private func configureCameraCallbacks() {
+        cameraController.onFrame = { [weak self] packet in
+            Task { @MainActor [weak self] in self?.handleVideoFrame(packet) }
+        }
+        cameraController.onAudio = { [weak self] packet in
+            Task { @MainActor [weak self] in self?.handleAudioPacket(packet) }
+        }
+        cameraController.onEvent = { [weak self] event in
+            Task { @MainActor [weak self] in self?.handleCameraEvent(event) }
+        }
+    }
+
+    private func handleCameraEvent(_ event: CameraEvent) {
+        switch event {
+        case .started:
+            recoveryAttempts = 0
+            isSessionRunning = true
+            cameraMessage = nil
+        case .stopped:
+            isSessionRunning = false
+        case .interrupted(let reason):
+            isSessionRunning = false
+            cameraMessage = reason
+            if isRecording || isPreparingRecording { stopRecording() }
+        case .interruptionEnded:
+            isSessionRunning = false
+            cameraMessage = nil
+            if cameraAccess == .authorized, !isRecording {
+                startCameraIfAuthorized()
+            }
+        case .failed(let message):
+            isSessionRunning = false
+            cameraMessage = message
+            if isRecording || isPreparingRecording { stopRecording() }
+            scheduleCameraRecovery()
+        }
+    }
+
+    private func scheduleCameraRecovery() {
+        guard cameraAccess == .authorized, recoveryAttempts < 2 else {
+            alert = IdentifiedMessage(
+                title: "相机暂时不可用", message: cameraMessage ?? "相机启动失败，请稍后重试。",
+                retryLabel: "重试", secondaryLabel: "取消", action: .retryCamera
+            )
+            return
+        }
+        recoveryTask?.cancel()
+        recoveryAttempts += 1
+        recoveryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.cameraAccess == .authorized, !self.isRecording {
+                self.startCameraIfAuthorized()
+            }
+        }
+    }
+
+    func retryCamera() {
+        recoveryAttempts = 0
+        alert = nil
+        startCameraIfAuthorized()
+    }
+
+    // MARK: - Video frame pipeline
+
+    private func handleVideoFrame(_ packet: FramePacket) {
+        guard cameraAccess == .authorized else { return }
+        let now = packet.hostTime - effectStartedAt
+        let time = max(0, now)
+        let dt = lastEffectTime.map { max(0, min(time - $0, 0.1)) } ?? 0
+        lastEffectTime = time
+
+        if let manifest = activeManifest, let generation {
+            let permissions = manifest.permissionSet
+            if permissions.contains(.handPose) || permissions.contains(.face) ||
+                permissions.contains(.bodyPose) || permissions.contains(.segmentation) {
+                tracker.submit(packet: packet, permissions: permissions)
+            }
+            if runtimeStatus == .ready {
+                let input = makeScriptInput(time: time, dt: dt)
+                runtime.submit(frame: input, generation: generation)
+            }
+        }
+
+        let target = renderTargetSize()
+        guard let renderer else { return }
+        renderer.beginFrame(time: Float(time), dt: Float(dt), aspect: Float(target.width) / Float(target.height))
+        let age = latestTracking.timestamp > 0 ? ProcessInfo.processInfo.systemUptime - latestTracking.timestamp : 999
+        let mask = age <= 0.15 ? latestTracking.segmentation?.pixelBuffer : nil
+        guard let output = renderer.renderFrame(camera: packet.pixelBuffer, width: target.width, height: target.height, mask: mask) else {
+            return
+        }
+
+        if isRecording, let recorder {
+            let accepted = recorder.appendVideo(output, presentationTime: packet.presentationTime)
+            if accepted {
+                if recordingStartHost == nil {
+                    recordingStartHost = packet.hostTime
+                    recordingElapsed = 0
+                } else if let start = recordingStartHost {
+                    recordingElapsed = max(0, packet.hostTime - start)
+                }
+            }
+        }
+    }
+
+    private func renderTargetSize() -> (width: Int, height: Int) {
+        if isRecording {
+            return format.orientedSize(portrait: orientation.isPortrait)
+        }
+        return orientation.isPortrait ? (width: 1080, height: 1920) : (width: 1920, height: 1080)
+    }
+
+    private func handleAudioPacket(_ packet: AudioPacket) {
+        guard isRecording, !isFinalizing else { return }
+        recorder?.appendAudio(packet.sampleBuffer)
+    }
+
+    private func configureTrackerCallbacks() {
+        tracker.onSnapshot = { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let manifest = self.activeManifest, self.runtimeStatus == .ready || self.runtimeStatus == .loading {
+                    // Only keep inputs the active manifest asked for.
+                    var filtered = snapshot
+                    if !manifest.permissionSet.contains(.segmentation) { filtered.segmentation = nil }
+                    self.latestTracking = filtered
+                }
+            }
+        }
+    }
+
+    // MARK: - Script input and callbacks
+
+    func makeScriptInput(time: Double, dt: Double, tracking override: TrackingSnapshot? = nil) -> ScriptFrameInput {
+        let tracking = override ?? latestTracking
+        let manifest = activeManifest
+        let now = ProcessInfo.processInfo.systemUptime
+        let age = tracking.timestamp > 0 ? max(0, now - tracking.timestamp) : 999
+        let fresh = age <= 0.15
+        var hands = fresh ? tracking.hands : []
+        var face = fresh ? tracking.face : nil
+        var body = fresh ? tracking.body : nil
+        let ageMs = min(age, 9999) * 1000
+        for index in hands.indices { hands[index].ageMs = ageMs }
+        face?.ageMs = ageMs
+        body?.ageMs = ageMs
+
+        let emptySegmentation = SegmentationPayload(
+            available: false, bounds: NormalizedRect(x: 0, y: 0, width: 0, height: 0),
+            coverage: 0, columns: 0, rows: 0, values: [], ageMs: ageMs
+        )
+        var segmentation = emptySegmentation
+        if fresh, manifest?.permissionSet.contains(.segmentation) == true,
+           let payload = tracking.segmentation?.payload, payload.available {
+            segmentation = payload
+            segmentation.ageMs = ageMs
+        }
+        var depth = DepthPayload.none
+        if fresh, let snapshotDepth = tracking.depth, snapshotDepth.source != "none" {
+            depth = snapshotDepth
+            depth.ageMs = ageMs
+        }
+        let oriented = format.orientedSize(portrait: orientation.isPortrait)
+        return ScriptFrameInput(
+            time: time, dt: dt,
+            frame: FrameDescriptor(
+                width: oriented.width, height: oriented.height,
+                orientation: orientation.rawValue, mirrored: facing == .front
+            ),
+            hands: hands, face: face, body: body,
+            segmentation: segmentation, depth: depth, params: paramValues
+        )
+    }
+
+    private func configureRuntimeCallbacks(for runtime: ScriptRuntime) {
+        runtime.onCommands = { [weak self, weak runtime] commands in
+            Task { @MainActor [weak self, weak runtime] in
+                guard let self, let runtime, self.runtime === runtime else { return }
+                self.applyRuntimeCommands(commands)
+            }
+        }
+        runtime.onFault = { [weak self, weak runtime] error in
+            Task { @MainActor [weak self, weak runtime] in
+                guard let self, let runtime, self.runtime === runtime else { return }
+                self.handleRuntimeFault(error)
+            }
+        }
+        runtime.onLoaded = { [weak self, weak runtime] generation, result in
+            Task { @MainActor [weak self, weak runtime] in
+                guard let self, let runtime, self.runtime === runtime else { return }
+                self.handleRuntimeLoaded(generation: generation, result: result)
+            }
+        }
+        runtime.onLoadTimeout = { [weak self, weak runtime] generation, error in
+            Task { @MainActor [weak self, weak runtime] in
+                guard let self, let runtime, self.runtime === runtime else { return }
+                guard generation == self.pendingLoadGeneration else { return }
+                self.handleRuntimeLoadTimeout(generation: generation, error: error)
+            }
+        }
+    }
+
+    private func handleRuntimeLoaded(generation: UUID, result: Result<ScriptLoadResult, ScriptError>) {
+        guard generation == pendingLoadGeneration else { return }
+        pendingLoadGeneration = nil
+        switch result {
+        case .success(let loaded):
+            guard loaded.generation == self.generation else { return }
+            runtimeStatus = .ready
+            runtimeNotice = nil
+            applyRuntimeCommands(loaded.commands)
+        case .failure(let error):
+            runtimeStatus = .failed(error.errorDescription ?? "脚本加载失败")
+            runtimeNotice = error.errorDescription
+            let message = error.errorDescription ?? "脚本加载失败"
+            rollbackAfterActivationFailure(message: "效果脚本未能加载：\(message)")
+        }
+    }
+
+    private func handleRuntimeLoadTimeout(generation: UUID, error: ScriptError) {
+        guard generation == pendingLoadGeneration else { return }
+        pendingLoadGeneration = nil
+        runtimeStatus = .failed(error.errorDescription ?? "脚本初始化超时")
+        runtimeNotice = error.errorDescription
+        let message = error.errorDescription ?? "初始化超时"
+        replaceRuntimeAfterFault()
+        rollbackAfterActivationFailure(message: "该效果初始化超过安全预算，已取消加载。\(message)")
+    }
+
+    private func applyRuntimeCommands(_ commands: [ScriptCommand]) {
+        guard runtimeStatus == .ready, let renderer else { return }
+        for command in commands {
+            switch command {
+            case .setUniform(let key, let value):
+                renderer.applyUniform(key: key, value: value)
+            case .spawnParticle(let spec):
+                renderer.spawnParticle(spec)
+            case .playSound(let path):
+                playAssetSound(path)
+            }
+        }
+    }
+
+    private func handleRuntimeFault(_ error: ScriptError) {
+        let message = error.errorDescription ?? "脚本运行时错误"
+        runtimeNotice = message
+        let failedID = selectedEffectID
+        clearActiveEffect()
+        if let failedID, let effect = effects.first(where: { $0.id == failedID }) {
+            try? repository?.setEnabled(effect, enabled: false)
+            try? reloadEffects()
+        }
+        replaceRuntimeAfterFault()
+        alert = IdentifiedMessage(
+            title: "已停用该效果",
+            message: "\(message)。为保护相机，脚本已停止并切回原始取景；可在特效库中重新启用或编辑后再试。"
+        )
+    }
+
+    private func replaceRuntimeAfterFault() {
+        runtime.unload()
+        runtime = ScriptRuntime()
+        configureRuntimeCallbacks(for: runtime)
+        pendingLoadGeneration = nil
+    }
+
+    private func playAssetSound(_ path: String) {
+        guard let repository, let effect = effects.first(where: { $0.id == selectedEffectID }) else { return }
+        let url = repository.packageURL(for: effect).appendingPathComponent("assets/" + path)
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        player.prepareToPlay()
+        player.play()
+        audioPlayers.append(player)
+        if audioPlayers.count > 8 {
+            audioPlayers.removeFirst(audioPlayers.count - 8)
+        }
+    }
+
+    // MARK: - Effect activation
+
+    func selectEffect(_ id: String?) {
+        guard !isRecording, !isPreparingRecording, !isFinalizing else { return }
+        if let id {
+            guard let effect = effects.first(where: { $0.id == id && $0.enabled }) else { return }
+            if reviewMode && !effect.isBuiltIn {
+                alert = IdentifiedMessage(title: "审查模式已开启", message: "当前仅允许使用内置特效。可在设置中关闭“仅内置特效”后再选择此效果。")
+                return
+            }
+            persistParamsNow()
+            let previous = selectedEffectID
+            if previous == id, runtimeStatus == .ready { return }
+            guard let manifest = effect.manifest else {
+                alert = IdentifiedMessage(title: "效果已损坏", message: "manifest 无法读取，请从特效库删除或重新导入。")
+                return
+            }
+            startActivation(effect, manifest: manifest, previousID: previous)
+        } else {
+            persistParamsNow()
+            previousEffectID = selectedEffectID
+            clearActiveEffect()
+        }
+    }
+
+    func startActivation(_ effect: InstalledEffect, manifest: EffectManifest, previousID: String?) {
+        guard let repository, let renderer else {
+            alert = IdentifiedMessage(title: "无法启用效果", message: "Metal 渲染器不可用或本地库未打开。")
+            return
+        }
+        let shader: String
+        do {
+            shader = try repository.loadShader(for: effect)
+            try renderer.loadEffect(id: effect.id, metalSource: shader)
+        } catch {
+            alert = IdentifiedMessage(
+                title: "效果未能加载",
+                message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            )
+            return
+        }
+        guard let source = repository.loadActiveSource(for: effect) else {
+            alert = IdentifiedMessage(title: "脚本缺失", message: "effect.js 无法读取，效果未启用。")
+            renderer.clearEffect()
+            return
+        }
+
+        let merged = mergedParams(for: manifest, saved: effect.savedParamValues)
+        selectedEffectID = effect.id
+        activeManifest = manifest
+        paramValues = merged
+        latestTracking = .empty
+        runtimeStatus = .loading
+        runtimeNotice = nil
+        previousEffectID = previousID
+        effectStartedAt = ProcessInfo.processInfo.systemUptime
+        lastEffectTime = nil
+        recordingElapsed = 0
+        let newGeneration = UUID()
+        generation = newGeneration
+        pendingLoadGeneration = newGeneration
+        let setupInput = makeScriptInput(time: 0, dt: 0, tracking: .empty)
+        runtime.load(
+            generation: newGeneration, source: source, setupInput: setupInput,
+            allowedAssets: Set(manifest.assets)
+        )
+    }
+
+    private func rollbackAfterActivationFailure(message: String) {
+        let failedID = selectedEffectID
+        if let previousID = previousEffectID, previousID != failedID,
+           let previous = effects.first(where: { $0.id == previousID && $0.enabled }),
+           let manifest = previous.manifest,
+           !(reviewMode && !previous.isBuiltIn) {
+            previousEffectID = nil
+            alert = IdentifiedMessage(title: "效果未能加载", message: "\(message)\n已回退到之前的效果。")
+            startActivation(previous, manifest: manifest, previousID: nil)
+        } else {
+            previousEffectID = nil
+            alert = IdentifiedMessage(title: "效果未能加载", message: message)
+            clearActiveEffect()
+        }
+    }
+
+    func clearActiveEffect() {
+        selectedEffectID = nil
+        activeManifest = nil
+        paramValues = [:]
+        generation = nil
+        pendingLoadGeneration = nil
+        runtimeNotice = nil
+        runtimeStatus = .idle
+        latestTracking = .empty
+        lastEffectTime = nil
+        runtime.unload()
+        renderer?.clearEffect()
+    }
+
+    func mergedParams(for manifest: EffectManifest, saved: [String: ParamValue]) -> [String: ParamValue] {
+        var values: [String: ParamValue] = [:]
+        for spec in manifest.params {
+            if let savedValue = saved[spec.key], savedValue.kind == spec.type {
+                values[spec.key] = spec.clamped(savedValue)
+            } else {
+                values[spec.key] = spec.defaultValue
+            }
+        }
+        return values
+    }
+
+    var activeEffect: InstalledEffect? {
+        guard let selectedEffectID else { return nil }
+        return effects.first(where: { $0.id == selectedEffectID })
+    }
+
+    var visibleEffects: [InstalledEffect] {
+        effects.filter { $0.enabled && (!reviewMode || $0.isBuiltIn) }
+    }
+
+    // MARK: - Parameters
+
+    func updateParam(key: String, value: ParamValue) {
+        guard let spec = activeManifest?.params.first(where: { $0.key == key }) else { return }
+        let clamped = spec.clamped(value)
+        guard paramValues[key] != clamped else { return }
+        paramValues[key] = clamped
+        paramSaveTask?.cancel()
+        paramSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled else { return }
+            self?.persistParamsNow()
+        }
+    }
+
+    func resetParams() {
+        guard let manifest = activeManifest else { return }
+        paramValues = manifest.defaultParams
+        persistParamsNow()
+    }
+
+    func persistParamsNow() {
+        paramSaveTask?.cancel()
+        paramSaveTask = nil
+        guard let repository, let effect = activeEffect, activeManifest != nil else { return }
+        try? repository.saveParamValues(paramValues, for: effect)
+    }
+
+    private func applyReviewModeChange() {
+        if reviewMode {
+            if let selected = activeEffect, !selected.isBuiltIn {
+                persistParamsNow()
+                previousEffectID = nil
+                clearActiveEffect()
+            }
+            editorSession = nil
+            if let inspected = pendingImport {
+                repository?.cancelImport(inspected)
+                pendingImport = nil
+            }
+        }
+    }
+}

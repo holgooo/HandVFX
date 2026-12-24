@@ -19,18 +19,17 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
 
-      - name: Unpack source archive
+      - name: Inspect project layout
         run: |
           set -euo pipefail
-          unzip -q HandVFX-v1.0-P0-source.zip -d unzipped
-          test -f unzipped/HandVFX/HandVFX.xcodeproj/project.pbxproj
-          find unzipped/HandVFX -maxdepth 2 -type d | sort
+          test -f HandVFX.xcodeproj/project.pbxproj
+          find . -maxdepth 2 -type d | sort
 
       - name: Build for iOS Simulator (no signing)
         run: |
           set -o pipefail
           xcodebuild \
-            -project unzipped/HandVFX/HandVFX.xcodeproj \
+            -project HandVFX.xcodeproj \
             -scheme HandVFX \
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
@@ -45,7 +44,7 @@ jobs:
           echo "Selected simulator UDID: ${UDID}"
           test -n "${UDID}"
           xcodebuild \
-            -project unzipped/HandVFX/HandVFX.xcodeproj \
+            -project HandVFX.xcodeproj \
             -scheme HandVFX \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=${UDID}" \

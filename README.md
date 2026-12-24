@@ -1,0 +1,240 @@
+# HandVFX — iOS 可编程特效相机（v1.0 P0 实现基线）
+
+这是一个**仅 iPhone、最低 iOS 26** 的原生 SwiftUI 相机 App 源码工程。它把需求文档中的必要闭环落成了一个可读、可继续在 macOS/Xcode 中调试的实现基线：
+
+`权限 → 实时取景 → 视觉/深度快照 → effect.js → Metal 特效与粒子 → 1080p/4K 录制 → 相册仅添加 → .fxpkg 导入/导出/分享`
+
+> **验证状态（请先读）**  
+> 本工程在 Windows 工作区生成，当前环境没有 macOS、Xcode、iOS SDK 或真机，因此**没有执行过 `xcodebuild`，没有真机编译、签名、运行或性能验收**。  
+> 已完成的可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
+> 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
+
+## 1. 当前实现范围
+
+### 已实现（源码层）
+
+- **相机**：后置默认、前后切换、1080p/4K × 30/60 支持探测；`AVCaptureSession` + `AVCaptureVideoDataOutput`，`alwaysDiscardsLateVideoFrames = true`；连接旋转角、前摄镜像；按所选媒体格式设置摄像头；麦克风输入通过 `AVCaptureAudioDataOutput`。
+- **识别**：Vision 手部 21 点（最多 2 只手）、人脸边界与分组合成关键点、人体骨架、人像分割；Core Image 缩放至长边 ≤1280 / 短边 ≤720 后交给复用的 `VNSequenceRequestHandler`；输入带时间、置信度与 150ms 过期判定。
+- **深度回退**：始终向脚本提供 `estimated2D` 相对深度网格，`metric = false`；无可用主体时为 `none`。
+- **Metal 管线**：相机/特效 pass → 宿主粒子 pass → 后处理 pass；Bloom、色散、屏幕扭曲、抖动由 `post.*` uniform 驱动；预览与录制使用**同一帧渲染输出**，只是目标尺寸不同（预览 1080p，录制 1080p/4K）。
+- **脚本运行时**：每个效果独立 `JSContext`；`export function` 被受控去掉；只注入 `ctx` 纯 JSON 数据与 JS 侧命令队列；锁定 `eval/Function/WebAssembly/fetch/…`；**源级拒绝显式 `while/for/do` 与模板字符串**（常见恶意无限循环在加载前失败）；`onFrame` 4ms、`setup` 50ms 的看门狗 + 返回后测时（加载预检同时检查首帧 4ms）；每帧命令计数与数值/颜色/资源白名单校验；超时/错误会丢弃命令并停止应用。
+- **内置效果**：`Resources/SampleEffects/` 下三个完整 `.fxpkg`：
+  - `hollow-purple.fxpkg`：双手食指聚拢保持 0.30s → 蓄力 → 双掌快速推出（相对位移/速度 + 分离滞回）→ 一次发射；0.80s 冷却 + 脱离姿态 0.25s 才允许重新蓄力；粒子、Bloom、色散、扭曲、抖动与打包音频。
+  - `neon-outline.fxpkg`：人像分割纹理 + Metal 边缘采样生成霓虹轮廓。
+  - `star-mask.fxpkg`：人脸边界/roll 驱动星轨面饰，脚本生成星屑粒子。
+- **效果库**：SwiftData 保存元数据、启用状态、参数记忆与草稿；首次启动安装内置包；复制（新 ID）、重命名、删除、恢复内置、启用/禁用；导出只包含有效包内容。
+- **导入校验**：归档 ≤20MB、解压总量 ≤80MB、单文件 ≤32MB、≤512 条目、压缩比门限、链接/分卷/加密/重复路径/大小写碰撞拒绝；固定文件白名单；资源扩展名与魔数；manifest 未知字段拒绝；JS 语法与 Metal 编译预检；暂存 → 确认 → 原子移入。
+- **系统集成**：导出 UTI `com.handvfx.fxpkg`（`public.zip-archive`）与文档类型；`.onOpenURL` 接收“用 App 打开”；系统分享面板；从“文件”选择。
+- **参数面板**：按 manifest 自动生成 float 滑杆、bool 开关、color 选择器；下一帧生效；按效果防抖写入参数记忆；重置默认；导出不带走本机当前参数。
+- **编辑器**：等宽 `TextEditor`、常用符号快捷栏、草稿自动保存、`保存并重载`；候选脚本先在隔离上下文执行 setup + 空帧预检；语法/运行时失败保留上一有效版本并显示错误；超时按保护逻辑处理；支持放弃草稿并恢复有效版本。
+- **录制与相册**：HEVC 视频 + AAC 麦克风音频，`AVAssetWriter`；计时、停止、封装、可播放性前检查、`PHPhotoLibrary` **仅添加**写入；保存失败保留本地成片并可重试；切后台/中断/权限变化停止并收尾。
+- **权限与审查模式**：相机按需请求；麦克风首次带声录制前请求，拒绝提供“去设置/静音录制/取消”；相册仅添加；设置页权限状态；“仅内置特效”本地审查模式（停用用户脚本、隐藏/禁用导入编辑入口、保留数据）。
+- **隐私**：`Resources/PrivacyInfo.xcprivacy`（不追踪、不收集、仅 UserDefaults CA92.1）；`Info.plist` 三条中文用途文案；无账号、无后端、无广告/分析 SDK、无自建上传通道。
+- **测试**：`Tests/` 下 5 个 XCTest 文件：manifest 拒绝规则、ZIP 往返与非法包、内置包导出/检查/复制/SwiftData 往返、循环禁用静态校验、用真实 `hollow-purple.fxpkg` 的 JS 驱动状态机测试。
+
+### 必要项中尚未关闭的部分（不得宣称为已完成验收）
+
+| 项目 | 当前状态 | 影响 / 下一步 |
+|---|---|---|
+| **R-01：真正强制的 4ms 硬中止** | 已加入源级循环/模板字符串拒绝，`while(true){}`、`for(;;){}` 等常见无限循环会在进入 JSC 前被拒绝；但通过递归、超大数组回调或慢内建仍可能超时，此时只有看门狗弃置运行时，**不能从外部强杀正在 JSC 中运行的线程**。 | 这是部分缓解，不等于关闭。仍需在 macOS/真机上做恶意脚本 PoC，并决定进一步静态限制或调整验收口径；不能把当前看门狗当作硬中止已通过。 |
+| **LiDAR 米制深度** | 未接入 `AVCaptureDepthDataOutput`/ARKit 深度；脚本只得到 `estimated2D` 回退。 | 实现 `depth` 可用路径与能力矩阵；当前 `TRK-03` 的真实 LiDAR 部分未完成。 |
+| **特效音效混入录制成片** | `playSound` 通过 `AVAudioPlayer` 预览播放；录制文件含麦克风 AAC，但**不含脚本音效的离线混音**。 | 需要 `AVAudioEngine` 离线/实时混音或录制后音轨混合；当前不满足 PRD 的完整音轨要求。 |
+| **粒子贴图** | `spawnParticle.texture` 会校验为已声明图片，但宿主粒子着色器目前只画程序化光点，未采样图片纹理；`effect.metal` 只绑定相机与分割 mask。 | 增加粒子图集绑定与资源纹理槽，或把 `texture` 标记为暂不支持。 |
+| **性能/热/内存目标** | 未测。当前帧桥接/录制在 main actor 上做较多工作，不应假定达到 1080p60、4K60 零丢帧、CPU<60% 或 10 分钟热稳定。 | 真机 Release + Instruments 基线，随后把帧处理、脚本快照、编码移出主线程并池化资源。 |
+| **真机生命周期细节** | 有权限拒绝、中断通知、后台收尾、两轮相机自动恢复；未做真实来电/控制中心/旋转矩阵的完整测试。 | 按 AC-12 真机回归；尤其核对 `videoRotationAngle` 与接口方向/前后摄的组合。 |
+| **动态 `effect.metal` 审核边界** | 已有本地源码编译、仅用于固定渲染模板和审查模式；是否被 App Review 视为可执行动态代码仍有风险。 | 提交前按最新 2.5.2 与法务意见确认；必要时把自定义 shader 限制为更保守模板。 |
+| **P1 可选项** | 无障碍细化、动态字体全覆盖、草稿文件系统镜像（当前草稿在 SwiftData 字段）、App Store 文案最终稿等未展开。 | 按用户要求后补；不影响本轮必要链路优先。 |
+
+## 2. 构建
+
+### 前提
+
+- macOS + 支持 iOS 26 SDK 的最新稳定版 Xcode；
+- 一台 iOS 26+ 的 iPhone（相机、Vision、录制与性能必须真机验证）；
+- 可选：用于单元测试的 iPhone 模拟器。
+
+工程**不使用第三方包管理器或生成器**，无需 CocoaPods、SPM 远程依赖或 XcodeGen。
+
+### 在 Xcode 中
+
+1. 打开 `HandVFX.xcodeproj`，Scheme 选择 `HandVFX`。
+2. 选中 `HandVFX` Target → Signing & Capabilities：选择你的 Team，按需把 `PRODUCT_BUNDLE_IDENTIFIER`（当前 `com.handvfx.app`）改成自己的唯一标识。
+3. 选择真机运行。首次启动进入权限引导；只会在需要时申请相机、麦克风、相册仅添加。
+4. 运行测试：`Product → Test`（⌘U），或命令行：
+
+```bash
+xcodebuild test \
+  -project HandVFX.xcodeproj -scheme HandVFX \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+```
+
+（模拟器名称按本机 Xcode 可用列表替换；性能、相机与 LiDAR 不能用模拟器验收。）
+
+命令行构建真机需先配置签名：
+
+```bash
+xcodebuild -project HandVFX.xcodeproj -scheme HandVFX \
+  -configuration Debug -destination 'generic/platform=iOS' \
+  DEVELOPMENT_TEAM=YOURTEAMID build
+```
+
+`project.pbxproj` 是标准 OpenStep 工程文件，已由解析器做过结构检查，但**最终编译需在 Xcode 中确认**。若 Xcode 指出具体 Swift 6 并发/API 编译问题，请以 Xcode 的实际诊断为准修复；不要把本 README 的“源码层实现”当成编译通过证明。
+
+也可以在 Mac 上直接运行交接验证脚本（先确保已安装可用的 iOS Simulator runtime；未指定名称时默认 `iPhone 17 Pro`）：
+
+```bash
+SIMULATOR_NAME="iPhone 17 Pro" ./Tools/verify_on_macos.sh
+```
+
+该脚本只覆盖模拟器构建和单元测试；相机、Vision、4K60 录制、热与内存仍需按 PRD 真机验收步骤执行。
+
+## 3. 目录
+
+```text
+HandVFX/
+├─ HandVFX.xcodeproj/             # 经典 pbxproj + 共享 Scheme
+├─ App/                           # 入口、RootView、AppModel、录制/库动作扩展
+├─ Camera/                        # CameraController：采集、格式、旋转、音频输入
+├─ Tracking/                      # VisionTracker：手/脸/人体/分割、720p 降采样、2D 深度回退
+├─ Engine/                        # Renderer、HostShaders.metal、ScriptRuntime、MetalPreviewView
+├─ Effects/                       # ZIP、.fxpkg 校验/暂存、EffectRepository
+├─ Editor/                        # 参数面板、脚本编辑器
+├─ Recording/                     # VideoRecorder、PhotoSaver
+├─ Models/                        # Manifest/参数、运行模型、SwiftData 模型
+├─ Views/                         # 相机主页、特效库、设置、导入确认、主题与组件
+├─ Resources/
+│  ├─ Assets.xcassets/            # AppIcon、AccentColor
+│  ├─ Info.plist                  # 权限文案、UTI、文档类型、仅 iPhone 方向
+│  ├─ PrivacyInfo.xcprivacy
+│  ├─ SampleEffects/*.fxpkg       # 三个内置完整效果包
+│  └─ effect_sources/             # 内置包可读制作源（不打进 App 的副本）
+└─ Tests/                         # XCTest
+```
+
+已明确不包含：Android、iPad 专门适配、账号/后端、广告/分析、在线商店/UGC 社区、云端渲染/存储、直播、多轨剪辑、图片/视频上传。
+
+## 4. 新增一个特效包
+
+### 4.1 目录与打包
+
+制作目录至少包含：`manifest.json`、`effect.js`、`effect.metal`、`preview.mp4`；需要素材时增加 `assets/`，且 `manifest.assets` 必须与实际文件一一对应（相对 `assets/` 的路径）。
+
+```json
+{
+  "schema": 1,
+  "id": "com.example.my-effect",
+  "name": "我的效果",
+  "author": "me",
+  "version": "1.0.0",
+  "minAppVersion": "1.0",
+  "entry": "effect.js",
+  "shader": "effect.metal",
+  "assets": [],
+  "permissions": ["camera", "handPose"],
+  "params": [
+    {"key": "strength", "type": "float", "default": 1.0, "min": 0, "max": 2, "label": "强度"},
+    {"key": "color", "type": "color", "default": "#9B30FF", "label": "颜色"},
+    {"key": "glow", "type": "bool", "default": true, "label": "辉光"}
+  ],
+  "preview": "preview.mp4"
+}
+```
+
+规则：反向域名小写 `id`（全局唯一、不可修改）；SemVer `version`；`minAppVersion` 为 `MAJOR.MINOR`；v1 参数只支持 `float`（含 `min/max`）、`bool`、`color`；`permissions` 允许 `camera/handPose/bodyPose/face/segmentation/depth` 且必须包含 `camera`；schema=1 不接受未知字段。
+
+归档名用 `.fxpkg`，它本质是标准 ZIP。macOS 命令行打包建议：
+
+```bash
+zip -r -X my-effect.fxpkg manifest.json effect.js effect.metal preview.mp4 assets \
+  -x "*.DS_Store" -x "__MACOSX/*"
+```
+
+> Finder 的“压缩”可能带 `.DS_Store` / `__MACOSX`，会被校验器按“根目录多余文件/路径非法”拒绝，因此请用上面的精确清单。素材扩展名只允许 `png jpg jpeg heic m4a caf wav aiff`，并由魔数校验。归档 ≤20MB；解压总量 ≤80MB；单文件 ≤32MB；≤512 条目；压缩比异常会拒绝。
+
+### 4.2 effect.js 契约
+
+宿主把脚本放在独立 JavaScriptCore 上下文中运行；`export function setup(ctx)` 与 `export function onFrame(ctx)` 必须存在且同步返回。`import`、`export default`、`export {}`、`eval`、`Function`、`WebAssembly`、`fetch`、文件/系统接口不可用。可用数据全部是普通 JSON 对象：
+
+> **v1 脚本子集限制**：为降低单帧失控风险，显式 `while`、`for`、`do` 循环和模板字符串（反引号）会在加载/预检时被拒绝；请用固定小数组的 `Array.from({length: n}, (_, i) => i).forEach(...)` 或直接展开有限步骤（内置 Hollow Purple 也遵守该限制）。递归、数组回调与慢内建仍受 4ms 看门狗约束，见 R-01。
+
+- `ctx.time` / `ctx.dt`：秒；`dt` 最多 0.1；
+- `ctx.frame`：`{width,height,orientation,mirrored}`（只读元信息，没有纹理/像素）；
+- `ctx.params`：当前参数值（已钳制）；
+- `ctx.hands[]`：最多 2 只，每只 `{id,handedness,confidence,palm,scale,points[21],ageMs}`；
+  - 点顺序：`wrist`，然后 `thumb/index/middle/ring/little` 各 `MCP,PIP,DIP,TIP`；`indexTip` 是索引 **8**；
+  - 坐标是展示画面归一化 `x∈[0,1] 向右, y∈[0,1] 向下`；缺失点的 `confidence=0`；
+- `ctx.face` / `ctx.body` / `ctx.segmentation` / `ctx.depth`：按效果 `permissions` 提供；`segmentation.sample(x,y)` 返回 `[0,1]`，`depth.source` 为 `lidar`/`estimated2D`/`none`（当前实现只有后两者），`depth.metric` 指示是否米制；
+- 命令（只是入队，宿主校验并在帧边界提交）：
+  - `ctx.setUniform(key, value)`：`value` 为有限 number / boolean / `#RRGGBB[AA]` 颜色；颜色数组仅用于 `color`、`color2`。键白名单见下；
+  - `ctx.spawnParticle({x,y,vx,vy,life,size,color,endColor?,texture?})`：每帧最多 256 个、同时存活上限 4096；速度为归一化屏幕/秒；`texture` 只能引用清单中的图片（注：当前宿主粒子只程序化发光点，图片纹理采样尚未实现）；
+  - `ctx.playSound("audio/your.m4a")`：必须为清单已声明的音频；每帧最多 4 次。预览会播放，录制文件当前不含合成后的特效音。
+- 一帧超过 **4ms**、`setup` 超过 **50ms**、每帧 uniform 超过 32 次、超量粒子/声音、NaN/Infinity 或未声明键/资源：丢弃该帧/候选，按安全错误禁用问题运行时并提示。看门狗无法强制抢占正在运行的 JSC 死循环，见 R-01。
+
+`EffectUniforms` 的 JS 键映射（由 `Renderer.applyUniform` 固定）：
+
+| JS 键 | Metal 字段 | 说明 |
+|---|---|---|
+| `strength` | `time.w` | 通用强度，默认 1 |
+| `color` / `color2` | `color` / `color2` | RGBA |
+| `focusX/Y/Radius/Intensity` | `focus` | 主焦点（如蓄力球） |
+| `focus2X/Y/Radius/Intensity` | `focus2` | 次焦点（如弹体） |
+| `dirX`, `dirY`, `progress`, `active` | `vector` | 方向/进度/激活 |
+| `faceX/Y/Size/Angle` | `face` | 人脸中心、尺度、roll（弧度） |
+| `post.bloom`, `post.chromatic`, `post.distortion`, `post.jitter` | `post` | 后处理幅度 |
+| `extra0..extra3` | `extras` | 自定义四个浮点 |
+
+`time.xyz` 由宿主每帧写入（相对时间、dt、宽高比），脚本不要覆盖。
+
+### 4.3 effect.metal 契约
+
+`effect.metal` 是独立 Metal 源码（不含 `#include` 自定义头），由系统 `device.makeLibrary(source:)` 在加载/导入预检时编译。必须包含以下结构/入口的等价定义（可直接复制 `Resources/effect_sources/hollow_purple/effect.metal` 的开头）：
+
+```metal
+struct FXVertex { float4 position [[position]]; float2 uv; };
+struct EffectUniforms {
+    float4 time; float4 color; float4 color2; float4 focus; float4 focus2;
+    float4 vector; float4 face; float4 post; float4 extras;
+};
+vertex FXVertex fx_vertex(uint vertexID [[vertex_id]]) { /* 全屏三角形，uv 左上原点 */ }
+fragment float4 fx_fragment(
+    FXVertex in [[stage_in]],
+    constant EffectUniforms& u [[buffer(0)]],
+    texture2d<float> camera [[texture(0)]],
+    texture2d<float> mask [[texture(1)]],
+    sampler texSampler [[sampler(0)]]
+) { /* 返回 final color；宿主随后做粒子与 post pass */ }
+```
+
+宿主绑定：`camera` 是相机纹理；`mask` 是人像分割单通道纹理（未请求或不可用时绑定 1×1 全零纹理，不能据此假定有轮廓）；采样器线性、clampToEdge。宿主负责渲染目标、编码器、后处理与呈现；Metal 源码不能访问网络、文件或系统资源。当前 v1 不向 shader 绑定任意 `assets` 图片，也不允许脚本提供 GPU 源码字符串。
+
+推荐布局：`fx_fragment` 只采样 `camera` 并叠加当前 uniform 驱动的视觉；需要文字/图片资源时先等后续纹理槽实现。制作源可参考 `Resources/effect_sources/` 下三套 JS + Metal。
+
+### 4.4 导入与调试
+
+- 将 `.fxpkg` 放入“文件”后点击 → HandVFX，或从特效库“导入”选取，或通过系统分享“用 App 打开”；
+- 先看到导入确认（名称、作者、版本、大小、数据能力、来源提示）；校验/确认前不会安装或运行 `setup`；
+- “保存并重载”的候选先在一个独立临时运行时执行 `setup` + 空帧；成功才原子覆盖磁盘上的有效 `effect.js` 并替换活动上下文，失败则不覆盖，错误显示在编辑器提示栏，草稿保留；
+- 内置效果原件在 App Bundle；点“编辑脚本”会先复制成用户效果；删除内置后可从“恢复内置效果”找回。
+
+## 5. 隐私、权限与 App Review 备注（草案）
+
+### 权限与数据
+
+- `NSCameraUsageDescription`：实时取景与特效渲染，本机处理。
+- `NSMicrophoneUsageDescription`：带声音录制时采集现场声音，本机处理，不上传。
+- `NSPhotoLibraryAddUsageDescription`：只添加完成的成片，不读取相册；`PHPhotoLibrary` 使用 `.addOnly`。
+- 无账号、无后端、无广告/分析 SDK、无第三方追踪。UserDefaults 仅保存 `reviewMode`（原因 CA92.1），已在隐私清单声明。
+- 特效包、脚本、参数、草稿、待保存成片都在 Application Support/HandVFX（及 SwiftData 默认本地库）；删除 App 即清除。
+- 日志未接入远端；代码未使用网络 API。AirDrop/信息/文件由系统分享面板完成，不经过 App 自有服务器。
+
+### App Review 2.5.2 备注草案
+
+本 App 的相机特效来自随 App 分发的内置 `.fxpkg` 或用户从“文件”/系统分享主动导入的 `.fxpkg`。`effect.js` 在系统 JavaScriptCore 中解释执行，只能读取宿主提供的归一化关键点/时间/参数等纯数据，并提交有限渲染/音频命令；没有网络、文件、`eval`、任意模块加载或原生对象桥接。`effect.metal` 是用于固定后处理视觉管线的 Metal 着色源代码，仅由系统 Metal 编译器编译。所有导入包先校验归档大小、路径、资源类型、清单与脚本/着色器后才安装；App 不提供在线商店、账号或上传通道。可在“设置 → 审查模式 → 仅内置特效”关闭全部用户/导入脚本及导入、编辑入口，仅使用随包的三个内置效果；该开关本地生效、可恢复且不删除数据。提交前请按最新版 App Review Guidelines 与法务意见复核。
+
+## 6. 测试与验收下一步
+
+1. 在 macOS/Xcode 首次编译，修复 Swift 6 并发/可用性诊断；然后运行 `HandVFXTests`。
+2. 真机逐项执行 PRD 第 8.1 节 AC-01–AC-15；本工程尚未收集任何性能/热/泄漏证据。
+3. 先关闭 R-01（恶意 `while(true){}`、内存/命令配额脚本），再测 LiDAR、音效混录、贴图绑定和 4K60/10 分钟热稳定。
+4. Instruments：Time Profiler / Metal System Trace / Allocations / Leaks；重点看主线程上的帧桥接、`Renderer.renderFrame` 同步等待、逐帧 `Task` 与脚本 JSON 编解码开销。
+5. 记录真实设备（主力机 iPhone 18 Pro / iOS 27；无 LiDAR 兼容机）与系统版本；未测项目不要写入通过报告。
