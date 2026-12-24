@@ -448,7 +448,9 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
             let alpha = sin(progress * .pi) * color.w
             return ParticleGPU(
                 position: SIMD2<Float>(particle.x, particle.y), size: particle.size,
-                alpha: alpha, color: SIMD4<Float>(color.x, color.y, color.z, alpha),
+                // Keep the color's own alpha here; particle_vertex multiplies
+                // it by `alpha` exactly once for the fade envelope.
+                alpha: alpha, color: SIMD4<Float>(color.x, color.y, color.z, color.w),
                 textureAndPadding: SIMD4<Float>(Float(particle.textureIndex), 0, 0, 0)
             )
         }
