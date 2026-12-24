@@ -1,0 +1,63 @@
+name: iOS build and tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  simulator-build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Apple toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Unpack source archive
+        run: |
+          set -euo pipefail
+          unzip -q HandVFX-v1.0-P0-source.zip -d unzipped
+          test -f unzipped/HandVFX/HandVFX.xcodeproj/project.pbxproj
+          find unzipped/HandVFX -maxdepth 2 -type d | sort
+
+      - name: Build for iOS Simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project unzipped/HandVFX/HandVFX.xcodeproj \
+            -scheme HandVFX \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log
+
+      - name: Run unit tests on an available iPhone Simulator
+        run: |
+          set -o pipefail
+          UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          echo "Selected simulator UDID: ${UDID}"
+          test -n "${UDID}"
+          xcodebuild \
+            -project unzipped/HandVFX/HandVFX.xcodeproj \
+            -scheme HandVFX \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${UDID}" \
+            -derivedDataPath DerivedData \
+            test 2>&1 | tee test.log
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          if-no-files-found: ignore
+          path: |
+            build.log
+            test.log
