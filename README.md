@@ -5,8 +5,9 @@
 `权限 → 实时取景 → 视觉/深度快照 → effect.js → Metal 特效与粒子 → 1080p/4K 录制 → 相册仅添加 → .fxpkg 导入/导出/分享`
 
 > **验证状态（请先读）**  
-> 本工程在 Windows 工作区生成，当前环境没有 macOS、Xcode、iOS SDK 或真机，因此**没有执行过 `xcodebuild`，没有真机编译、签名、运行或性能验收**。  
-> 已完成的可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
+> 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #5（commit `5312bb3`）在 GitHub 托管的 `macos-latest` 上完成 **iOS 模拟器 Debug 构建成功**，并运行 `xcodebuild test`：**Executed 16 tests, with 0 failures**（`** TEST SUCCEEDED **`）。构建日志见该次 Actions 的 `ios-build-logs` artifact，运行页：https://github.com/holgooo/HandVFX/actions/runs/51576615357 。  
+> **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
+> 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
 
 ## 1. 当前实现范围
@@ -78,7 +79,7 @@ xcodebuild -project HandVFX.xcodeproj -scheme HandVFX \
   DEVELOPMENT_TEAM=YOURTEAMID build
 ```
 
-`project.pbxproj` 是标准 OpenStep 工程文件，已由解析器做过结构检查，但**最终编译需在 Xcode 中确认**。若 Xcode 指出具体 Swift 6 并发/API 编译问题，请以 Xcode 的实际诊断为准修复；不要把本 README 的“源码层实现”当成编译通过证明。
+`project.pbxproj` 是标准 OpenStep 工程文件，模拟器 Debug 构建已在 GitHub Actions 的 macOS runner 通过。真机签名、Release 配置与设备专属代码路径仍需在 Xcode/真机上确认；若 Xcode 指出具体 Swift 6 并发/API 诊断，请以实际日志为准修复。不要把模拟器结果当成真机验收证明。
 
 也可以在 Mac 上直接运行交接验证脚本（先确保已安装可用的 iOS Simulator runtime；未指定名称时默认 `iPhone 17 Pro`）：
 
