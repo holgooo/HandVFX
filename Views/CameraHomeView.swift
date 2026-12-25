@@ -29,6 +29,9 @@ struct CameraHomeView: View {
                     .overlay(alignment: .bottom) { bottomPanel }
             }
             .padding(.horizontal, 16)
+            if model.hollowDebugOverlay, model.isNativeHollowActive {
+                HollowPurpleDebugOverlay().environmentObject(model)
+            }
         }
         .background(Color.black)
         .sheet(isPresented: $model.isLibraryPresented) {

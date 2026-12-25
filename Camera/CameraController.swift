@@ -35,6 +35,7 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     private var currentFormat: CaptureFormat = .hd60
     private var currentOrientation: CaptureOrientation = .portrait
     private var configured = false
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
 
     var onFrame: (@Sendable (FramePacket) -> Void)?
     var onAudio: (@Sendable (AudioPacket) -> Void)?
@@ -203,6 +204,10 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
         guard let device = chosenDevice, let format = chosenFormat else {
             throw HandVFXError("格式不支持", "当前摄像头不支持 \(currentFormat.shortTitle)")
         }
+        // RotationCoordinator accounts for the actual sensor orientation of the
+        // current iPhone (including newer front-camera layouts); the previous
+        // fixed front/back table rotated front portrait video by 90 degrees.
+        rotationCoordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
 
         var selectedDepthFormat: AVCaptureDevice.Format?
         if depthRequested && currentPosition == .back {
@@ -305,7 +310,8 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = currentPosition == .front
             }
-            let angle = Self.videoRotationAngle(orientation: currentOrientation, facing: currentPosition)
+            let angle = rotationCoordinator?.videoRotationAngleForHorizonLevelCapture
+                ?? Self.videoRotationAngle(orientation: currentOrientation, facing: currentPosition)
             if connection.isVideoRotationAngleSupported(angle) {
                 connection.videoRotationAngle = angle
             }

@@ -63,6 +63,10 @@ final class AppModel: ObservableObject {
     @Published var isSettingsPresented = false
     @Published var isParamSheetPresented = false
     @Published var pendingRecordingURL: URL?
+    @Published var hollowDebugOverlay = false
+    @Published var hollowDebugTick = 0
+    var hollowLastFrameMs: Double = 0
+    var hollowLastStateMs: Double = 0
     @Published var reviewMode: Bool {
         didSet {
             guard oldValue != reviewMode else { return }
@@ -77,6 +81,7 @@ final class AppModel: ObservableObject {
     let renderer: Renderer?
     let cameraController = CameraController()
     let tracker = VisionTracker()
+    let hollowStateMachine = HollowPurpleStateMachine()
     var runtime = ScriptRuntime()
     var recorder: VideoRecorder?
 
@@ -98,6 +103,10 @@ final class AppModel: ObservableObject {
     var audioPlayers: [AVAudioPlayer] = []
     var lastTrackingDiagnosticAt: TimeInterval = 0
     var lastCommandDiagnosticAt: TimeInterval = 0
+    var lastNativeHollowDiagnosticAt: TimeInterval = 0
+    var lastHollowPhase: HollowPurplePhase = .idle
+    var lastHollowDebugPublishAt: TimeInterval = 0
+    static let hollowNativeID = "com.handvfx.builtin.hollow-purple"
     var bootstrapped = false
 
     static let reviewModeKey = "handvfx.reviewMode"
@@ -372,28 +381,62 @@ final class AppModel: ObservableObject {
         let time = max(0, now)
         let dt = lastEffectTime.map { max(0, min(time - $0, 0.1)) } ?? 0
         lastEffectTime = time
+        let target = renderTargetSize()
 
-        if let manifest = activeManifest, let generation {
+        if let manifest = activeManifest {
             let permissions = manifest.permissionSet
             if permissions.contains(.handPose) || permissions.contains(.face) ||
                 permissions.contains(.bodyPose) || permissions.contains(.segmentation) ||
                 permissions.contains(.depth) {
                 tracker.submit(packet: packet, permissions: permissions)
             }
-            if runtimeStatus == .ready {
+            if !isNativeHollowActive, let generation, runtimeStatus == .ready {
                 let input = makeScriptInput(time: time, dt: dt)
                 runtime.submit(frame: input, generation: generation)
             }
         }
 
-        let target = renderTargetSize()
         guard let renderer else { return }
-        renderer.beginFrame(time: Float(time), dt: Float(dt), aspect: Float(target.width) / Float(target.height))
         let age = latestTracking.timestamp > 0 ? ProcessInfo.processInfo.systemUptime - latestTracking.timestamp : 999
         let mask = age <= 0.15 ? latestTracking.segmentation?.pixelBuffer : nil
-        guard let output = renderer.renderFrame(camera: packet.pixelBuffer, width: target.width, height: target.height, mask: mask) else {
-            return
+        let aspect = Float(target.width) / Float(target.height)
+        let output: CVPixelBuffer?
+        if isNativeHollowActive {
+            applyHollowVisualParams()
+            let hands = age <= 0.15 ? latestTracking.hands : []
+            let nativeStart = DispatchTime.now().uptimeNanoseconds
+            let nativeState = hollowStateMachine.update(hands: hands, at: time, aspect: aspect)
+            hollowLastStateMs = Double(DispatchTime.now().uptimeNanoseconds - nativeStart) / 1_000_000
+            if nativeState.phase != lastHollowPhase {
+                logDiagnostic("虚式·茈 状态 → \(nativeState.phase.rawValue) · charge=\(String(format: "%.2f", nativeState.charge))")
+                lastHollowPhase = nativeState.phase
+            }
+            if time - lastNativeHollowDiagnosticAt >= 1.0 {
+                lastNativeHollowDiagnosticAt = time
+                logDiagnostic(String(
+                    format: "原生输出 · %@ charge=%.2f 指尖距=%.3f 掌速=%.2f 粒子=%d",
+                    nativeState.phase.rawValue, nativeState.charge, nativeState.tipDistance,
+                    nativeState.palmSpeed, nativeState.particles.count
+                ))
+            }
+            if hollowDebugOverlay {
+                let hostNow = ProcessInfo.processInfo.systemUptime
+                if hostNow - lastHollowDebugPublishAt >= 0.1 {
+                    lastHollowDebugPublishAt = hostNow
+                    hollowDebugTick &+= 1
+                }
+            }
+            output = renderer.renderHollowPurple(
+                camera: packet.pixelBuffer, width: target.width, height: target.height, state: nativeState
+            )
+            hollowLastFrameMs = Double(DispatchTime.now().uptimeNanoseconds - nativeStart) / 1_000_000
+        } else {
+            renderer.beginFrame(time: Float(time), dt: Float(dt), aspect: aspect)
+            output = renderer.renderFrame(
+                camera: packet.pixelBuffer, width: target.width, height: target.height, mask: mask
+            )
         }
+        guard let output else { return }
 
         if isRecording, let recorder {
             let accepted = recorder.appendVideo(output, presentationTime: packet.presentationTime)
@@ -661,6 +704,39 @@ final class AppModel: ObservableObject {
             return
         }
         logDiagnostic("启用效果 · \(manifest.name) · 权限=\(manifest.permissions.map(\.rawValue).joined(separator: ","))")
+        let merged = mergedParams(for: manifest, saved: effect.savedParamValues)
+        if manifest.id == Self.hollowNativeID {
+            do {
+                try renderer.loadHollowPurpleNative()
+            } catch {
+                logDiagnostic("原生 Metal 加载失败 · \(error.localizedDescription)")
+                alert = IdentifiedMessage(
+                    title: "效果未能加载",
+                    message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                )
+                return
+            }
+            runtime.unload()
+            generation = nil
+            pendingLoadGeneration = nil
+            previousEffectID = previousID
+            selectedEffectID = effect.id
+            activeManifest = manifest
+            paramValues = merged
+            latestTracking = .empty
+            runtimeStatus = .ready
+            runtimeNotice = nil
+            effectStartedAt = ProcessInfo.processInfo.systemUptime
+            lastEffectTime = nil
+            recordingElapsed = 0
+            cameraController.setDepthEnabled(false)
+            latestLiDARDepth = nil
+            lastHollowPhase = .idle
+            hollowStateMachine.reset(at: 0)
+            applyHollowVisualParams()
+            logDiagnostic("原生特效就绪 · 虚式·茈 · HDR/粒子/状态机")
+            return
+        }
         let shader: String
         do {
             shader = try repository.loadShader(for: effect)
@@ -686,7 +762,6 @@ final class AppModel: ObservableObject {
         }
         cameraController.setDepthEnabled(manifest.permissionSet.contains(.depth))
 
-        let merged = mergedParams(for: manifest, saved: effect.savedParamValues)
         selectedEffectID = effect.id
         activeManifest = manifest
         paramValues = merged
@@ -734,6 +809,8 @@ final class AppModel: ObservableObject {
         latestTracking = .empty
         latestLiDARDepth = nil
         lastEffectTime = nil
+        lastHollowPhase = .idle
+        hollowStateMachine.reset(at: 0)
         runtime.unload()
         renderer?.clearEffect()
         cameraController.setDepthEnabled(false)
@@ -756,6 +833,10 @@ final class AppModel: ObservableObject {
         return effects.first(where: { $0.id == selectedEffectID })
     }
 
+    var isNativeHollowActive: Bool {
+        activeManifest?.id == Self.hollowNativeID && generation == nil && runtimeStatus == .ready
+    }
+
     var visibleEffects: [InstalledEffect] {
         effects.filter { $0.enabled && (!reviewMode || $0.isBuiltIn) }
     }
@@ -767,6 +848,7 @@ final class AppModel: ObservableObject {
         let clamped = spec.clamped(value)
         guard paramValues[key] != clamped else { return }
         paramValues[key] = clamped
+        if isNativeHollowActive { applyHollowVisualParams() }
         paramSaveTask?.cancel()
         paramSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 280_000_000)
@@ -778,6 +860,7 @@ final class AppModel: ObservableObject {
     func resetParams() {
         guard let manifest = activeManifest else { return }
         paramValues = manifest.defaultParams
+        if isNativeHollowActive { applyHollowVisualParams() }
         persistParamsNow()
     }
 
@@ -823,6 +906,32 @@ final class AppModel: ObservableObject {
     func clearDiagnostics() {
         diagnostics.removeAll()
         persistDiagnostics()
+    }
+
+    private func applyHollowVisualParams() {
+        hollowStateMachine.strength = Float(paramValues["strength"]?.number ?? 1)
+        hollowStateMachine.glow = paramValues["glow"]?.boolean ?? true
+        if let hex = paramValues["color"]?.colorHex {
+            let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+            if (cleaned.count == 6 || cleaned.count == 8), let value = UInt64(cleaned, radix: 16) {
+                let r: UInt64, g: UInt64, b: UInt64, a: UInt64
+                if cleaned.count == 6 {
+                    r = (value >> 16) & 0xFF; g = (value >> 8) & 0xFF; b = value & 0xFF; a = 255
+                } else {
+                    r = (value >> 24) & 0xFF; g = (value >> 16) & 0xFF; b = (value >> 8) & 0xFF; a = value & 0xFF
+                }
+                hollowStateMachine.purpleColor = SIMD4<Float>(
+                    Float(r) / 255, Float(g) / 255, Float(b) / 255, Float(a) / 255
+                )
+            }
+        }
+    }
+
+    func forceHollowReleaseForDebug() {
+        guard isNativeHollowActive else { return }
+        let now = max(0, ProcessInfo.processInfo.systemUptime - effectStartedAt)
+        hollowStateMachine.debugForceRelease(at: now)
+        logDiagnostic("调试：强制释放虚式·茈")
     }
 
     private var diagnosticFileURL: URL? {

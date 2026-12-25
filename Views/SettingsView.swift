@@ -230,6 +230,22 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            divider
+            Toggle("显示虚式·茈调试叠层", isOn: $model.hollowDebugOverlay)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(VFXTheme.textPrimary)
+                .tint(VFXTheme.aqua)
+            Text("叠层显示 21 点骨架、状态、charge、指尖距离、速度和状态机+渲染耗时；仅调试时开启。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(VFXTheme.textMuted)
+            Button {
+                model.forceHollowReleaseForDebug()
+            } label: {
+                Label("强制释放虚式·茈（调试）", systemImage: "bolt.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(!model.isNativeHollowActive)
         }
     }
 

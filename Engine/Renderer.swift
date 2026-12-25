@@ -52,6 +52,7 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
     private let particleFallbackTexture: MTLTexture
 
     private var effectPipeline: MTLRenderPipelineState?
+    private var hollowRenderer: HollowPurpleRenderer?
     private var effectTexture: MTLTexture?
     private var effectTextureSize = (width: 0, height: 0)
     private var outputPool: CVPixelBufferPool?
@@ -201,14 +202,39 @@ final class Renderer: NSObject, MTKViewDelegate, @unchecked Sendable {
             throw RendererError(message: "无法创建特效管线：\(error.localizedDescription)")
         }
         effectPipeline = pipeline
+        hollowRenderer = nil
         loadedEffectID = id
         resetEffectState()
     }
 
     func clearEffect() {
         effectPipeline = nil
+        hollowRenderer = nil
         loadedEffectID = nil
         resetEffectState()
+    }
+
+    /// Loads the dedicated native pipeline used by the built-in 虚式·茈.
+    /// Other packaged effects continue to use loadEffect(id:metalSource:).
+    func loadHollowPurpleNative() throws {
+        hollowRenderer = try HollowPurpleRenderer(device: device, commandQueue: commandQueue)
+        effectPipeline = nil
+        loadedEffectID = "com.handvfx.builtin.hollow-purple"
+        resetEffectState()
+    }
+
+    func renderHollowPurple(
+        camera: CVPixelBuffer, width: Int, height: Int, state: HollowPurpleRenderState
+    ) -> CVPixelBuffer? {
+        guard let hollowRenderer,
+              let output = hollowRenderer.render(camera: camera, width: width, height: height, state: state) else {
+            return nil
+        }
+        latestOutputTexture = output.texture
+        latestOutputPixelBuffer = output.pixelBuffer
+        latestOutputCVTexture = output.cvTexture
+        previewView?.setNeedsDisplay()
+        return output.pixelBuffer
     }
 
     func resetEffectState() {
