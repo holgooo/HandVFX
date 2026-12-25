@@ -60,6 +60,12 @@ final class RendererTextureTests: XCTestCase {
         state.phase = .charge
         state.charge = 0.95
         state.gatherProgress = 1
+        state.blueOrbProgress = 1
+        state.redOrbProgress = 1
+        state.hasSecondHand = true
+        state.orbMid = SIMD2<Float>(0.5, 0.5)
+        state.leftTip = SIMD2<Float>(0.38, 0.5)
+        state.rightTip = SIMD2<Float>(0.62, 0.5)
         state.leftPalm = SIMD2<Float>(0.34, 0.5)
         state.rightPalm = SIMD2<Float>(0.66, 0.5)
         state.palmMid = SIMD2<Float>(0.5, 0.5)
@@ -90,6 +96,12 @@ final class RendererTextureTests: XCTestCase {
         gather.phase = .gather
         gather.charge = 0
         gather.gatherProgress = 0.72
+        gather.blueOrbProgress = 1
+        gather.redOrbProgress = 0.72
+        gather.hasSecondHand = true
+        gather.orbMid = SIMD2<Float>(0.5, 0.5)
+        gather.leftTip = SIMD2<Float>(0.34, 0.5)
+        gather.rightTip = SIMD2<Float>(0.66, 0.5)
         let gatherOutput = try XCTUnwrap(
             renderer.renderHollowPurple(camera: camera, width: width, height: height, state: gather)
         )

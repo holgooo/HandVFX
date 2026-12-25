@@ -239,24 +239,30 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         case .cooldown: phase = 6
         }
         u.timing = SIMD4<Float>(state.time, state.dt, state.aspect, phase)
-        let gatherRadius = (18 + 37 * state.gatherProgress) / HollowPurpleConfig.referenceWidth
+        let blueRadius = (18 + 37 * state.blueOrbProgress) / HollowPurpleConfig.referenceWidth
+        let redRadius = (18 + 37 * state.redOrbProgress) / HollowPurpleConfig.referenceWidth
         switch state.phase {
         case .gather:
-            u.left = SIMD4<Float>(state.leftPalm.x, state.leftPalm.y, gatherRadius, 1)
-            u.right = SIMD4<Float>(state.rightPalm.x, state.rightPalm.y, gatherRadius, 1)
+            let converge = state.hasSecondHand ? state.redOrbProgress : 0
+            let blueCenter = state.leftTip + (state.orbMid - state.leftTip) * converge
+            let redCenter = state.rightTip + (state.orbMid - state.rightTip) * state.redOrbProgress
+            u.left = SIMD4<Float>(blueCenter.x, blueCenter.y, max(0.003, blueRadius), 1)
+            u.right = SIMD4<Float>(
+                redCenter.x, redCenter.y, max(0.003, redRadius),
+                state.hasSecondHand ? 1 : 0
+            )
         case .charge:
             let merge = min(1, max(0, state.charge / 1.0))
-            let leftCenter = state.leftPalm + (state.palmMid - state.leftPalm) * merge
-            let rightCenter = state.rightPalm + (state.palmMid - state.rightPalm) * merge
-            let radius = max(0.003, gatherRadius * (1 - 0.72 * merge))
-            u.left = SIMD4<Float>(leftCenter.x, leftCenter.y, radius, max(0, 1 - merge))
-            u.right = SIMD4<Float>(rightCenter.x, rightCenter.y, radius, max(0, 1 - merge))
+            let fade = min(1, max(0, state.charge / 0.36))
+            let radius = max(0.003, max(blueRadius, redRadius) * (1 - 0.72 * fade))
+            u.left = SIMD4<Float>(state.orbMid.x, state.orbMid.y, radius, max(0, 1 - fade))
+            u.right = SIMD4<Float>(state.orbMid.x, state.orbMid.y, radius, max(0, 1 - fade))
         default:
             break
         }
         switch state.phase {
         case .charge:
-            u.purple = SIMD4<Float>(state.palmMid.x, state.palmMid.y,
+            u.purple = SIMD4<Float>(state.orbMid.x, state.orbMid.y,
                                     (16 + 74 * state.charge) / HollowPurpleConfig.referenceWidth,
                                     min(1, state.charge * 7))
         case .release, .flight:
@@ -264,7 +270,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         case .impact, .cooldown:
             u.purple = SIMD4<Float>(state.flightCenter.x, state.flightCenter.y, state.flightRadius, 0)
         default:
-            u.purple = SIMD4<Float>(state.palmMid.x, state.palmMid.y, 0, 0)
+            u.purple = SIMD4<Float>(state.orbMid.x, state.orbMid.y, 0, 0)
         }
         u.gather = SIMD4<Float>(state.gatherProgress, state.charge, state.flightProgress, state.impactStrength)
         u.trail = SIMD4<Float>(state.flightDirection.x, state.flightDirection.y, state.releaseAge, state.flightProgress)

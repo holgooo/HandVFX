@@ -66,6 +66,10 @@ struct HollowPurpleRenderState: Sendable {
     var palmSize: Float
     var palmSpeed: Float
     var gatherProgress: Float
+    var blueOrbProgress: Float
+    var redOrbProgress: Float
+    var hasSecondHand: Bool
+    var orbMid: SIMD2<Float>
     var charge: Float
     var releaseAge: Float
     var flightProgress: Float
@@ -87,6 +91,11 @@ private struct HollowHand {
     var tip: SIMD2<Float>
     var size: Float
     var confidence: Float
+}
+
+private struct HollowKeyedHand {
+    let key: String
+    let hand: HollowHand
 }
 
 private struct OneEuroFilter {
@@ -135,6 +144,14 @@ final class HollowPurpleStateMachine {
     private var lastUpdate: Double?
     private var closeSince: Double?
     private var lastBothHandsAt: Double = 0
+    private var lastFirstSeenAt: Double = 0
+    private var firstHandKey: String?
+    private var blueStartedAt: Double = 0
+    private var redEnteredAt: Double?
+    private var blueGrowth: Float = 0
+    private var redGrowth: Float = 0
+    private var chargeStartTipDistance: Float = 0
+    private var lastOrbMid = SIMD2<Float>(0.5, 0.5)
     private var gatherElapsed: Double = 0
     private var chargeElapsed: Double = 0
     private var releaseCharge: Float = 0
@@ -183,6 +200,14 @@ final class HollowPurpleStateMachine {
         lastUpdate = time
         closeSince = nil
         lastBothHandsAt = time
+        lastFirstSeenAt = time
+        firstHandKey = nil
+        blueStartedAt = time
+        redEnteredAt = nil
+        blueGrowth = 0
+        redGrowth = 0
+        chargeStartTipDistance = 0
+        lastOrbMid = SIMD2<Float>(0.5, 0.5)
         gatherElapsed = 0
         chargeElapsed = 0
         releaseCharge = 0
@@ -214,7 +239,7 @@ final class HollowPurpleStateMachine {
         phase = .charge
         gatherElapsed = HollowPurpleConfig.gatherDuration
         releaseCharge = lastCharge
-        fire(at: now, directionSpeed: 0, mid: lastPalmMid)
+        fire(at: now, directionSpeed: 0, mid: lastOrbMid)
     }
 
     /// Advances by real time (not frame count). Call once per render tick.
@@ -223,13 +248,32 @@ final class HollowPurpleStateMachine {
         let dt = lastUpdate.map { max(0, min(now - $0, 0.1)) } ?? 0
         lastUpdate = now
         resolvedAspect = max(0.2, aspect)
-        let raw = makeHands(from: hands)
-        let both = raw.left != nil && raw.right != nil
-        if let side = raw.left { leftTarget = filter(side, filter: &leftFilter, time: now) }
-        if let side = raw.right { rightTarget = filter(side, filter: &rightFilter, time: now) }
+        let rawHands = makeHands(from: hands)
+        if firstHandKey == nil, phase == .idle, let first = rawHands.first {
+            // The first hand that enters owns the blue orb. It may be either the
+            // physical left or right hand; internal slot "left" means first.
+            firstHandKey = first.key
+            blueStartedAt = now
+            blueGrowth = 0
+            redGrowth = 0
+            redEnteredAt = nil
+            lastFirstSeenAt = now
+            phase = .gather
+            phaseStartedAt = now
+            gatherElapsed = 0
+            chargeElapsed = 0
+            lastCharge = 0
+        }
+        let firstRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key == firstHandKey })
+        let secondRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key != firstHandKey })
+        if firstRaw != nil { lastFirstSeenAt = now }
+        if let firstRaw { leftTarget = filter(firstRaw.hand, filter: &leftFilter, time: now) }
+        else { leftFilter = Self.makeFilter(); leftTarget = nil }
+        if let secondRaw { rightTarget = filter(secondRaw.hand, filter: &rightFilter, time: now) }
+        else { rightFilter = Self.makeFilter(); rightTarget = nil }
 
-        let left = raw.left == nil ? nil : leftTarget
-        let right = raw.right == nil ? nil : rightTarget
+        let left = firstRaw == nil ? nil : leftTarget
+        let right = secondRaw == nil ? nil : rightTarget
         let filteredBoth = left != nil && right != nil
         smoothedHands = [left, right].compactMap { $0 }
 
@@ -237,18 +281,18 @@ final class HollowPurpleStateMachine {
         var palmSize: Float = -1
         var speed: Float = 0
         var growth: Float = 0
-        var mid = lastPalmMid
+        var mid = lastOrbMid
         if let left, let right {
             let dx = left.tip.x - right.tip.x
             let dy = (left.tip.y - right.tip.y) / resolvedAspect
             tipDistance = hpLength(dx, dy)
             palmSize = (left.size + right.size) * 0.5
-            mid = (left.palm + right.palm) * 0.5
+            mid = (left.tip + right.tip) * 0.5
+            lastOrbMid = mid
             lastTipDistance = tipDistance
             lastPalmSize = palmSize
             lastPalmSpeed = (leftSpeed + rightSpeed) * 0.5
             speed = lastPalmSpeed
-            lastPalmMid = mid
             sizeHistory.append((now, palmSize))
             while let first = sizeHistory.first, now - first.time > 0.35 { sizeHistory.removeFirst() }
             if let reference = sizeHistory.first(where: { now - $0.time >= HollowPurpleConfig.palmGrowthWindow }),
@@ -259,57 +303,61 @@ final class HollowPurpleStateMachine {
             lastTipDistance = -1
             lastPalmSize = -1
             lastPalmSpeed = 0
-            if raw.left == nil { leftFilter = Self.makeFilter(); leftTarget = nil }
-            if raw.right == nil { rightFilter = Self.makeFilter(); rightTarget = nil }
             sizeHistory.removeAll(keepingCapacity: true)
         }
 
         let bothValid = filteredBoth
         if bothValid { lastBothHandsAt = now }
-        let shouldRelease = tipDistance > HollowPurpleConfig.releaseDistance ||
+        let releaseDistance = max(HollowPurpleConfig.releaseDistance, chargeStartTipDistance + 0.12)
+        let shouldRelease = tipDistance > releaseDistance ||
             speed > HollowPurpleConfig.pushSpeed || growth > HollowPurpleConfig.palmGrowth
 
         switch phase {
         case .idle:
             gatherElapsed = 0
             chargeElapsed = 0
-            if bothValid, tipDistance < HollowPurpleConfig.gatherDistance {
-                if let closeSince, now - closeSince >= HollowPurpleConfig.gatherConfirm {
-                    phase = .gather
-                    phaseStartedAt = now
-                    gatherElapsed = 0
-                    self.closeSince = nil
-                } else if closeSince == nil {
-                    closeSince = now
-                }
-            } else {
-                closeSince = nil
-            }
+            blueGrowth = 0
+            redGrowth = 0
         case .gather:
-            if bothValid {
-                if tipDistance > HollowPurpleConfig.gatherExitDistance {
-                    enterIdle(at: now)
-                    break
+            if let left {
+                blueGrowth = min(1, max(blueGrowth, Float((now - blueStartedAt) / HollowPurpleConfig.gatherDuration)))
+                let blueRadius = 18 + 37 * blueGrowth
+                if let right {
+                    if redEnteredAt == nil { redEnteredAt = now; gatherElapsed = 0; redGrowth = 0 }
+                    gatherElapsed += dt
+                    redGrowth = Float(min(1, gatherElapsed / HollowPurpleConfig.gatherDuration))
+                    let redRadius = 18 + 37 * redGrowth
+                    gatherAccumulator += Float(dt) * 40
+                    while gatherAccumulator >= 1 {
+                        gatherAccumulator -= 1
+                        spawnGatherParticle(center: left.tip, radius: blueRadius, color: HollowPurpleConfig.gatherBlue)
+                        spawnGatherParticle(center: right.tip, radius: redRadius, color: HollowPurpleConfig.gatherRed)
+                    }
+                    if redGrowth >= 1 {
+                        phase = .charge
+                        phaseStartedAt = now
+                        chargeElapsed = 0
+                        lastCharge = 0
+                        chargeStartTipDistance = tipDistance
+                        gatherAccumulator = 0
+                    }
+                } else {
+                    redEnteredAt = nil
+                    redGrowth = 0
+                    gatherElapsed = 0
+                    gatherAccumulator += Float(dt) * 40
+                    while gatherAccumulator >= 1 {
+                        gatherAccumulator -= 1
+                        spawnGatherParticle(center: left.tip, radius: blueRadius, color: HollowPurpleConfig.gatherBlue)
+                    }
                 }
-                gatherElapsed += dt
-                let progress = Float(min(1, gatherElapsed / HollowPurpleConfig.gatherDuration))
-                gatherAccumulator += Float(dt) * 40
-                while gatherAccumulator >= 1 {
-                    gatherAccumulator -= 1
-                    spawnGatherParticle(center: left!.palm, radius: 18 + 37 * progress, color: HollowPurpleConfig.gatherBlue)
-                    spawnGatherParticle(center: right!.palm, radius: 18 + 37 * progress, color: HollowPurpleConfig.gatherRed)
-                }
-                if gatherElapsed >= HollowPurpleConfig.gatherDuration {
-                    phase = .charge
-                    phaseStartedAt = now
-                    chargeElapsed = 0
-                    gatherAccumulator = 0
-                }
-            } else if now - lastBothHandsAt > HollowPurpleConfig.lostCancel {
+            } else if now - lastFirstSeenAt > HollowPurpleConfig.lostCancel {
                 cancelGather(at: now)
             }
         case .charge:
             if bothValid {
+                blueGrowth = 1
+                redGrowth = 1
                 chargeElapsed += dt
                 let charge = Float(min(1, chargeElapsed / HollowPurpleConfig.chargeDuration))
                 lastCharge = charge
@@ -381,28 +429,18 @@ final class HollowPurpleStateMachine {
         previousHandTime = time
     }
 
-    private func makeHands(from hands: [HandObservation]) -> (left: HollowHand?, right: HollowHand?) {
-        var measured: [(String, HollowHand)] = []
+    private func makeHands(from hands: [HandObservation]) -> [HollowKeyedHand] {
+        var measured: [HollowKeyedHand] = []
+        var usedKeys = Set<String>()
         for hand in hands {
             guard let sample = makeHand(hand) else { continue }
-            measured.append((hand.handedness, sample))
+            var key = hand.handedness == "unknown" ? "unknown" : hand.handedness
+            if usedKeys.contains(key) { key += "_\(measured.count)" }
+            usedKeys.insert(key)
+            measured.append(HollowKeyedHand(key: key, hand: sample))
         }
-        guard !measured.isEmpty else { return (nil, nil) }
-        var left: HollowHand?
-        var right: HollowHand?
-        if measured.count >= 2 {
-            if let l = measured.first(where: { $0.0 == "left" }), let r = measured.first(where: { $0.0 == "right" }) {
-                left = l.1; right = r.1
-            } else {
-                let sorted = measured.sorted { $0.1.palm.x < $1.1.palm.x }
-                left = sorted[0].1; right = sorted[1].1
-            }
-        } else {
-            // One hand cannot enter GATHER. It remains available for diagnostics
-            // only through the tracker log, not as a false two-hand pose.
-            if measured[0].1.palm.x < 0.5 { left = measured[0].1 } else { right = measured[0].1 }
-        }
-        return (left, right)
+        // Prefer the leftmost hand when two appear in the same first frame.
+        return measured.sorted { $0.hand.palm.x < $1.hand.palm.x }
     }
 
     private func makeHand(_ hand: HandObservation) -> HollowHand? {
@@ -434,11 +472,15 @@ final class HollowPurpleStateMachine {
         gatherAccumulator = 0
         chargeAccumulator = 0
         lastCharge = 0
+        firstHandKey = nil
+        redEnteredAt = nil
+        blueGrowth = 0
+        redGrowth = 0
     }
 
     private func cancelGather(at now: Double) {
         if let left = leftTarget, let right = rightTarget {
-            let mid = (left.palm + right.palm) * 0.5
+            let mid = (left.tip + right.tip) * 0.5
             spawnBurst(origin: mid, count: 30, speedLow: 0.10, speedHigh: 0.36, lifeLow: 0.22, lifeHigh: 0.50, sizeLow: 0.003, sizeHigh: 0.008, palette: [HollowPurpleConfig.purple, HollowPurpleConfig.blueTint, HollowPurpleConfig.hotWhite], gravity: 0, drag: 0.94)
         }
         enterIdle(at: now)
@@ -454,7 +496,7 @@ final class HollowPurpleStateMachine {
         var dy = leftSpeed > 0.001 ? Float((leftTarget?.palm.y ?? mid.y) - (previousFilteredLeft?.palm.y ?? mid.y)) / resolvedAspect : 0
         // Use average velocity of both palms, but fall back to a straight line
         // from the two-hand midpoint toward the screen centre.
-        let prevMid: SIMD2<Float>? = if let l = previousFilteredLeft, let r = previousFilteredRight { (l.palm + r.palm) * 0.5 } else { nil }
+        let prevMid: SIMD2<Float>? = if let l = previousFilteredLeft, let r = previousFilteredRight { (l.tip + r.tip) * 0.5 } else { nil }
         if let prevMid {
             dx = (mid.x - prevMid.x)
             dy = (mid.y - prevMid.y) / resolvedAspect
@@ -557,9 +599,8 @@ final class HollowPurpleStateMachine {
     }
 
     private func snapshot(now: Double, dt: Double) -> HollowPurpleRenderState {
-        let both = leftTarget != nil && rightTarget != nil
-        let left = both ? leftTarget! : HollowHand(palm: .zero, tip: .zero, size: 0, confidence: 0)
-        let right = both ? rightTarget! : HollowHand(palm: .zero, tip: .zero, size: 0, confidence: 0)
+        let left = leftTarget ?? HollowHand(palm: .zero, tip: .zero, size: 0, confidence: 0)
+        let right = rightTarget ?? HollowHand(palm: .zero, tip: .zero, size: 0, confidence: 0)
         let k = phase == .flight || phase == .impact || phase == .cooldown
             ? Float(min(1, max(0, now - releaseStartedAt - HollowPurpleConfig.releaseDuration) / HollowPurpleConfig.flightDuration))
             : 0
@@ -570,9 +611,11 @@ final class HollowPurpleStateMachine {
         return HollowPurpleRenderState(
             phase: phase, time: Float(now), dt: Float(dt), aspect: resolvedAspect,
             leftPalm: left.palm, rightPalm: right.palm, leftTip: left.tip, rightTip: right.tip,
-            palmMid: lastPalmMid, tipDistance: lastTipDistance, palmSize: lastPalmSize,
+            palmMid: lastOrbMid, tipDistance: lastTipDistance, palmSize: lastPalmSize,
             palmSpeed: lastPalmSpeed,
-            gatherProgress: Float(min(1, gatherElapsed / HollowPurpleConfig.gatherDuration)),
+            gatherProgress: max(blueGrowth, redGrowth),
+            blueOrbProgress: blueGrowth, redOrbProgress: redGrowth,
+            hasSecondHand: rightTarget != nil, orbMid: lastOrbMid,
             charge: lastCharge, releaseAge: releaseAge, flightProgress: k,
             flightCenter: flightCenter(at: now), flightRadius: radiusPx / HollowPurpleConfig.referenceWidth,
             flightDirection: flightDirection, impactAge: impactAge, impactStrength: impactStrength,

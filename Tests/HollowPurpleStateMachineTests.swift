@@ -4,34 +4,48 @@ import XCTest
 final class HollowPurpleStateMachineTests: XCTestCase {
     private let aspect: Float = 9.0 / 16.0
 
-    func testTwoFingerSequenceReachesEveryPhaseAndCooldown() {
+    private func pair(blueTip: Float, redTip: Float) -> [HandObservation] {
+        [
+            hand(center: max(0.08, blueTip - 0.06), tip: blueTip, side: "left", id: 0),
+            hand(center: min(0.92, redTip + 0.06), tip: redTip, side: "right", id: 1),
+        ]
+    }
+
+    func testFirstHandMakesBlueSecondMakesRedThenChargeReleaseAndCooldown() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
+        var lastState: HollowPurpleRenderState?
         var seen: [HollowPurplePhase] = []
         func tick(_ hands: [HandObservation], delta: Double = 0.02) {
             time += delta
-            let state = machine.update(hands: hands, at: time, aspect: aspect)
-            if seen.last != state.phase { seen.append(state.phase) }
+            lastState = machine.update(hands: hands, at: time, aspect: aspect)
+            if seen.last != machine.phase { seen.append(machine.phase) }
         }
-        let close = [hand(center: 0.42, tip: 0.485, side: "left", id: 0),
-                     hand(center: 0.58, tip: 0.515, side: "right", id: 1)]
-        for _ in 0..<40 { tick(close) } // 0.8s: confirm + 0.5s GATHER + into CHARGE
-        XCTAssertTrue(seen.contains(.gather))
-        XCTAssertTrue(seen.contains(.charge))
-        for _ in 0..<65 { tick(close) } // full CHARGE (1.2s) and stay charged
+        let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
+        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let separated = pair(blueTip: 0.16, redTip: 0.84)
+
+        for _ in 0..<15 { tick(blueOnly) }
+        XCTAssertEqual(machine.phase, .gather)
+        XCTAssertEqual(lastState?.hasSecondHand, false)
+        XCTAssertGreaterThan(lastState?.blueOrbProgress ?? 0, 0.5)
+        XCTAssertEqual(lastState?.redOrbProgress ?? -1, 0, accuracy: 0.001)
+
+        for _ in 0..<30 { tick(both) }
+        XCTAssertEqual(machine.phase, .charge)
+        XCTAssertEqual(lastState?.hasSecondHand, true)
+        for _ in 0..<65 { tick(both) }
         XCTAssertEqual(machine.phase, .charge)
         XCTAssertEqual(machine.lastCharge, 1, accuracy: 0.05)
 
-        let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
-                         hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        for _ in 0..<30 {
+        for _ in 0..<60 {
             tick(separated)
             if machine.phase == .release { break }
         }
         XCTAssertEqual(machine.phase, .release)
-        for _ in 0..<40 { tick(separated) } // RELEASE 0.15 + FLIGHT 0.55
+        for _ in 0..<40 { tick(separated) }
         XCTAssertEqual(machine.phase, .impact)
-        for _ in 0..<45 { tick([]) } // impact 0.8s, no hands
+        for _ in 0..<45 { tick([]) }
         XCTAssertEqual(machine.phase, .cooldown)
         for _ in 0..<55 { tick([]) }
         XCTAssertEqual(machine.phase, .idle)
@@ -41,51 +55,47 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     func testCanReleaseBeforeChargeCompletes() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
-        let close = [hand(center: 0.42, tip: 0.485, side: "left", id: 0),
-                     hand(center: 0.58, tip: 0.515, side: "right", id: 1)]
-        while machine.phase != .charge && time < 2 {
+        let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
+        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let separated = pair(blueTip: 0.16, redTip: 0.84)
+        for _ in 0..<15 { time += 0.02; machine.update(hands: blueOnly, at: time, aspect: aspect) }
+        while machine.phase != .charge && time < 3 {
             time += 0.02
-            machine.update(hands: close, at: time, aspect: aspect)
-        }
-        for _ in 0..<15 {
-            time += 0.02
-            machine.update(hands: close, at: time, aspect: aspect)
+            machine.update(hands: both, at: time, aspect: aspect)
         }
         XCTAssertEqual(machine.phase, .charge)
-        XCTAssertLessThan(machine.lastCharge, 0.5)
-        let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
-                         hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        for _ in 0..<30 {
+        for _ in 0..<15 {
+            time += 0.02
+            machine.update(hands: both, at: time, aspect: aspect)
+        }
+        XCTAssertLessThan(machine.lastCharge, 0.6)
+        for _ in 0..<60 {
             time += 0.02
             machine.update(hands: separated, at: time, aspect: aspect)
             if machine.phase == .release { break }
         }
         XCTAssertEqual(machine.phase, .release)
+        XCTAssertLessThan(machine.lastCharge, 0.95, "Release happened before a full CHARGE")
     }
 
-    func testLosingHandsCancelsBeforeReleaseButNotAfter() {
+    func testHandLossCancelsChargeButFlightAndImpactFinishWithoutHands() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
-        let close = [hand(center: 0.42, tip: 0.485, side: "left", id: 0),
-                     hand(center: 0.58, tip: 0.515, side: "right", id: 1)]
-        while machine.phase != .charge && time < 2 {
-            time += 0.02
-            machine.update(hands: close, at: time, aspect: aspect)
+        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let separated = pair(blueTip: 0.16, redTip: 0.84)
+        func feed(_ hands: [HandObservation], count: Int) {
+            for _ in 0..<count { time += 0.02; machine.update(hands: hands, at: time, aspect: aspect) }
         }
-        for _ in 0..<40 {
-            time += 0.02
-            machine.update(hands: [], at: time, aspect: aspect)
-        }
+        while machine.phase != .charge && time < 3 { feed(both, count: 1) }
+        XCTAssertEqual(machine.phase, .charge)
+        feed([], count: 40)
         XCTAssertEqual(machine.phase, .idle)
 
-        // Trigger a fresh release, then drop hands; flight and impact continue.
-        for _ in 0..<40 {
-            time += 0.02
-            machine.update(hands: close, at: time, aspect: aspect)
-        }
-        let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
-                         hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        for _ in 0..<30 {
+        // A fresh first hand starts blue, then the second starts red before release.
+        feed([hand(center: 0.34, tip: 0.40, side: "left", id: 0)], count: 10)
+        XCTAssertEqual(machine.phase, .gather)
+        while machine.phase != .charge && time < 5 { feed(both, count: 1) }
+        for _ in 0..<60 {
             time += 0.02
             machine.update(hands: separated, at: time, aspect: aspect)
             if machine.phase == .release { break }
@@ -101,15 +111,37 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertNotEqual(machine.phase, .idle)
     }
 
-    func testSingleHandNeverTriggers() {
+    func testSingleHandOnlyMaintainsBlueGatherAndNeverCharges() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
+        var seen: [HollowPurplePhase] = []
         let one = [hand(center: 0.5, tip: 0.5, side: "right", id: 0)]
         for _ in 0..<200 {
             time += 0.02
-            machine.update(hands: one, at: time, aspect: aspect)
-            XCTAssertEqual(machine.phase, .idle)
+            let state = machine.update(hands: one, at: time, aspect: aspect)
+            if seen.last != state.phase { seen.append(state.phase) }
+            XCTAssertFalse(state.hasSecondHand)
         }
+        XCTAssertEqual(machine.phase, .gather)
+        XCTAssertEqual(seen, [.idle, .gather])
+        XCTAssertEqual(machine.lastCharge, 0)
+    }
+
+    func testFarApartHandsDoNotInstantlyReleaseAfterChargeStarts() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let far = pair(blueTip: 0.14, redTip: 0.86)
+        for _ in 0..<80 {
+            time += 0.02
+            machine.update(hands: far, at: time, aspect: aspect)
+            if machine.phase == .charge { break }
+        }
+        XCTAssertEqual(machine.phase, .charge)
+        for _ in 0..<30 {
+            time += 0.02
+            machine.update(hands: far, at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .charge, "A large starting separation is the baseline, not an outward flick")
     }
 
     /// Builds a compact 21-point hand whose palm average and index tip are known.
