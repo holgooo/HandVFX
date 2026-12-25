@@ -131,31 +131,23 @@ enum ModelImportService {
         var upper = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         var foundMesh = false
 
-        func visit(_ object: MDLObject) {
-            if let mesh = object as? MDLMesh {
-                foundMesh = true
-                let bounds = mesh.boundingBox
-                let mn = SIMD3<Float>(bounds.minBounds.x, bounds.minBounds.y, bounds.minBounds.z)
-                let mx = SIMD3<Float>(bounds.maxBounds.x, bounds.maxBounds.y, bounds.maxBounds.z)
-                if mn.x.isFinite, mn.y.isFinite, mn.z.isFinite, mx.x.isFinite, mx.y.isFinite, mx.z.isFinite {
-                    lower = simd_min(lower, mn)
-                    upper = simd_max(upper, mx)
-                }
-                if let submeshes = mesh.submeshes as? [MDLSubmesh], !submeshes.isEmpty {
-                    for submesh in submeshes where submesh.geometryType == .triangles {
-                        triangles += submesh.indexCount / 3
-                    }
-                } else {
-                    triangles += mesh.vertexCount / 3
-                }
+        for object in asset.childObjects(of: MDLMesh.self) {
+            guard let mesh = object as? MDLMesh else { continue }
+            foundMesh = true
+            let bounds = mesh.boundingBox
+            let mn = SIMD3<Float>(bounds.minBounds.x, bounds.minBounds.y, bounds.minBounds.z)
+            let mx = SIMD3<Float>(bounds.maxBounds.x, bounds.maxBounds.y, bounds.maxBounds.z)
+            if mn.x.isFinite, mn.y.isFinite, mn.z.isFinite, mx.x.isFinite, mx.y.isFinite, mx.z.isFinite {
+                lower = simd_min(lower, mn)
+                upper = simd_max(upper, mx)
             }
-            for child in object.children.objects {
-                visit(child)
+            if let submeshes = mesh.submeshes as? [MDLSubmesh], !submeshes.isEmpty {
+                for submesh in submeshes where submesh.geometryType == .triangles {
+                    triangles += submesh.indexCount / 3
+                }
+            } else {
+                triangles += mesh.vertexCount / 3
             }
-        }
-
-        for object in asset.objects {
-            visit(object)
         }
         guard foundMesh, lower.x.isFinite, upper.x.isFinite else { throw ModelImportFailure.invalidModel }
         let extent = upper - lower
