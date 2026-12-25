@@ -105,6 +105,7 @@ extension AppModel {
         recordingElapsed = 0
         runtimeNotice = nil
         isRecording = true
+        logDiagnostic("开始录制 · \(format.shortTitle) · \(size.width)x\(size.height) · 音频=\(audio)")
     }
 
     func stopRecording() {
@@ -114,6 +115,7 @@ extension AppModel {
             return
         }
         isRecording = false
+        logDiagnostic(String(format: "停止录制 · 时长=%.2fs", recordingElapsed))
         guard let recorder else {
             isFinalizing = false
             return
@@ -131,6 +133,7 @@ extension AppModel {
         recordingStartHost = nil
         switch result {
         case .success(let url):
+            logDiagnostic("录制封装完成 · 音效事件=\(recordingSoundEvents.count)")
             let events = recordingSoundEvents
             recordingSoundEvents = []
             if events.isEmpty {
@@ -181,6 +184,7 @@ extension AppModel {
             isSaving = false
             pendingRecordingURL = nil
             try? FileManager.default.removeItem(at: url)
+            logDiagnostic("已保存到系统相册")
             showToast("已保存到系统相册")
         } catch {
             photoAccess = PhotoSaver.authorizationStatus()

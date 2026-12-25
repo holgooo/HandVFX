@@ -54,6 +54,7 @@ final class AppModel: ObservableObject {
     @Published var cameraMessage: String?
     @Published var alert: IdentifiedMessage?
     @Published var toast: String?
+    @Published private(set) var diagnostics: [DiagnosticLine] = []
     @Published var pendingImport: InspectedPackage?
     @Published var editorSession: EditorSession?
     @Published var shareFile: ExportedShare?
@@ -95,6 +96,8 @@ final class AppModel: ObservableObject {
     var paramSaveTask: Task<Void, Never>?
     var toastTask: Task<Void, Never>?
     var audioPlayers: [AVAudioPlayer] = []
+    var lastTrackingDiagnosticAt: TimeInterval = 0
+    var lastCommandDiagnosticAt: TimeInterval = 0
     var bootstrapped = false
 
     static let reviewModeKey = "handvfx.reviewMode"
@@ -111,6 +114,8 @@ final class AppModel: ObservableObject {
         configureCameraCallbacks()
         configureTrackerCallbacks()
         configureRuntimeCallbacks(for: runtime)
+        loadDiagnostics()
+        logDiagnostic("应用启动 · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)")
     }
 
     // MARK: - Bootstrap and lifecycle
@@ -135,6 +140,7 @@ final class AppModel: ObservableObject {
         refreshPermissions()
         refreshOrientation()
         refreshAvailableFormats(preferHD60: true)
+        logDiagnostic("初始化完成 · 效果=\(effects.count) 已启用=\(effects.filter(\.enabled).count) 可用格式=\(availableFormats.map(\.shortTitle).joined(separator: ","))")
         if cameraAccess == .authorized { startCameraIfAuthorized() }
         let preferred = effects.first(where: { $0.isBuiltIn && $0.enabled && $0.id.contains("hollow-purple") })
             ?? effects.first(where: { $0.enabled && (!reviewMode || $0.isBuiltIn) })
@@ -306,12 +312,15 @@ final class AppModel: ObservableObject {
     private func handleCameraEvent(_ event: CameraEvent) {
         switch event {
         case .started:
+            logDiagnostic("相机已启动 · \(format.shortTitle) · \(facing.title) · \(orientation.localizedTitle)")
             recoveryAttempts = 0
             isSessionRunning = true
             cameraMessage = nil
         case .stopped:
+            logDiagnostic("相机已停止")
             isSessionRunning = false
         case .interrupted(let reason):
+            logDiagnostic("相机被中断：\(reason)")
             isSessionRunning = false
             cameraMessage = reason
             if isRecording || isPreparingRecording { stopRecording() }
@@ -322,6 +331,7 @@ final class AppModel: ObservableObject {
                 startCameraIfAuthorized()
             }
         case .failed(let message):
+            logDiagnostic("相机错误：\(message)")
             isSessionRunning = false
             cameraMessage = message
             if isRecording || isPreparingRecording { stopRecording() }
@@ -419,6 +429,26 @@ final class AppModel: ObservableObject {
                     var filtered = snapshot
                     if !manifest.permissionSet.contains(.segmentation) { filtered.segmentation = nil }
                     self.latestTracking = filtered
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - self.lastTrackingDiagnosticAt >= 1.0 {
+                        self.lastTrackingDiagnosticAt = now
+                        var parts: [String] = []
+                        for (index, hand) in snapshot.hands.enumerated() {
+                            let tip = hand.points.indices.contains(8) ? hand.points[8] : TrackedPoint(x: -1, y: -1, z: 0, confidence: 0)
+                            parts.append("手\(index + 1)=\(hand.handedness)/\(String(format: "%.2f", hand.confidence))/指尖\(String(format: "%.2f", tip.confidence))")
+                        }
+                        var summary = "识别 · 手=\(snapshot.hands.count)"
+                        if !parts.isEmpty { summary += " [\(parts.joined(separator: " "))]" }
+                        summary += " 脸=\(snapshot.face == nil ? 0 : 1)"
+                        if snapshot.hands.count >= 2 {
+                            let tip0 = snapshot.hands[0].points.indices.contains(8) ? snapshot.hands[0].points[8] : TrackedPoint(x: -1, y: -1, z: 0, confidence: 0)
+                            let tip1 = snapshot.hands[1].points.indices.contains(8) ? snapshot.hands[1].points[8] : TrackedPoint(x: -1, y: -1, z: 0, confidence: 0)
+                            let tipDistance = hypot(tip0.x - tip1.x, tip0.y - tip1.y)
+                            let threshold = max(0.055, (snapshot.hands[0].scale + snapshot.hands[1].scale) * 0.55)
+                            summary += " 指尖距离=\(String(format: "%.3f", tipDistance)) 阈值=\(String(format: "%.3f", threshold))"
+                        }
+                        self.logDiagnostic(summary)
+                    }
                 }
             }
         }
@@ -507,8 +537,10 @@ final class AppModel: ObservableObject {
             guard loaded.generation == self.generation else { return }
             runtimeStatus = .ready
             runtimeNotice = nil
+            logDiagnostic("脚本就绪 · \(activeManifest?.name ?? "?") · 初始化命令=\(loaded.commands.count)")
             applyRuntimeCommands(loaded.commands)
         case .failure(let error):
+            logDiagnostic("脚本加载失败 · \(error.errorDescription ?? error.message)")
             runtimeStatus = .failed(error.errorDescription ?? "脚本加载失败")
             runtimeNotice = error.errorDescription
             let message = error.errorDescription ?? "脚本加载失败"
@@ -519,6 +551,7 @@ final class AppModel: ObservableObject {
     private func handleRuntimeLoadTimeout(generation: UUID, error: ScriptError) {
         guard generation == pendingLoadGeneration else { return }
         pendingLoadGeneration = nil
+        logDiagnostic("脚本初始化超时 · \(error.errorDescription ?? error.message)")
         runtimeStatus = .failed(error.errorDescription ?? "脚本初始化超时")
         runtimeNotice = error.errorDescription
         let message = error.errorDescription ?? "初始化超时"
@@ -528,20 +561,34 @@ final class AppModel: ObservableObject {
 
     private func applyRuntimeCommands(_ commands: [ScriptCommand]) {
         guard runtimeStatus == .ready, let renderer else { return }
+        var particleAdds = 0
+        var soundAdds = 0
         for command in commands {
             switch command {
             case .setUniform(let key, let value):
                 renderer.applyUniform(key: key, value: value)
             case .spawnParticle(let spec):
                 renderer.spawnParticle(spec)
+                particleAdds += 1
             case .playSound(let path):
                 playAssetSound(path)
+                soundAdds += 1
             }
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !commands.isEmpty, now - lastCommandDiagnosticAt >= 1.0 {
+            lastCommandDiagnosticAt = now
+            let extras = renderer.uniforms.extras
+            logDiagnostic(String(
+                format: "脚本输出 · 命令=%d 粒子新增=%d 音效=%d extra=[%.3f %.3f %.3f %.3f]",
+                commands.count, particleAdds, soundAdds, extras.x, extras.y, extras.z, extras.w
+            ))
         }
     }
 
     private func handleRuntimeFault(_ error: ScriptError) {
         let message = error.errorDescription ?? "脚本运行时错误"
+        logDiagnostic("运行时故障 · \(activeManifest?.name ?? "?") · \(message)")
         runtimeNotice = message
         let failedID = selectedEffectID
         clearActiveEffect()
@@ -612,6 +659,7 @@ final class AppModel: ObservableObject {
             alert = IdentifiedMessage(title: "无法启用效果", message: "Metal 渲染器不可用或本地库未打开。")
             return
         }
+        logDiagnostic("启用效果 · \(manifest.name) · 权限=\(manifest.permissions.joined(separator: ","))")
         let shader: String
         do {
             shader = try repository.loadShader(for: effect)
@@ -619,8 +667,10 @@ final class AppModel: ObservableObject {
             try renderer.loadParticleTextures(
                 packageRoot: repository.packageURL(for: effect), assetPaths: manifest.assets
             )
+            logDiagnostic("Metal 就绪 · \(manifest.name) · 图片资源=\(manifest.assets.filter { EffectPackageRules.assetKind(for: $0) == .image }.count)")
         } catch {
             renderer.clearEffect()
+            logDiagnostic("Metal 加载失败 · \(manifest.name) · \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)")
             alert = IdentifiedMessage(
                 title: "效果未能加载",
                 message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -628,6 +678,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard let source = repository.loadActiveSource(for: effect) else {
+            logDiagnostic("脚本源缺失 · \(manifest.name)")
             alert = IdentifiedMessage(title: "脚本缺失", message: "effect.js 无法读取，效果未启用。")
             renderer.clearEffect()
             return
@@ -749,5 +800,44 @@ final class AppModel: ObservableObject {
                 pendingImport = nil
             }
         }
+    }
+
+    // MARK: - Local diagnostics
+
+    var diagnosticReport: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return diagnostics.map { "\(formatter.string(from: $0.date))  \($0.message)" }.joined(separator: "\n")
+    }
+
+    func logDiagnostic(_ message: String) {
+        diagnostics.append(DiagnosticLine(message: message))
+        if diagnostics.count > 400 {
+            diagnostics.removeFirst(diagnostics.count - 400)
+        }
+        persistDiagnostics()
+    }
+
+    func clearDiagnostics() {
+        diagnostics.removeAll()
+        persistDiagnostics()
+    }
+
+    private var diagnosticFileURL: URL? {
+        repository?.root.appendingPathComponent("diagnostics.json")
+    }
+
+    private func loadDiagnostics() {
+        guard let url = diagnosticFileURL,
+              let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([DiagnosticLine].self, from: data) else { return }
+        diagnostics = Array(saved.suffix(400))
+    }
+
+    private func persistDiagnostics() {
+        guard let url = diagnosticFileURL,
+              let data = try? JSONEncoder().encode(diagnostics) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 }

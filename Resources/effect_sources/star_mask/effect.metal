@@ -39,9 +39,11 @@ static inline float sm_star(float2 p, float2 center, float radius) {
     return cross * 0.58 + core;
 }
 
-static inline float sm_dot(float2 p, float2 center, float radius) {
-    float2 d = (p - center) / max(radius, 0.001);
-    return exp(-dot(d, d) * 3.4);
+static inline float sm_link(float2 p, float2 a, float2 b, float thickness) {
+    float2 ab = b - a;
+    float h = saturate(dot(p - a, ab) / max(dot(ab, ab), 0.0001));
+    float d = length(p - a - ab * h);
+    return exp(-(d * d) / max(thickness * thickness, 0.000001));
 }
 
 fragment float4 fx_fragment(
@@ -54,8 +56,9 @@ fragment float4 fx_fragment(
     float2 uv = clamp(in.uv, float2(0.001), float2(0.999));
     float aspect = max(u.time.z, 0.001);
     float3 source = camera.sample(texSampler, uv).rgb;
-    float3 color = source * float3(0.78, 0.82, 0.95);
-    float strength = max(u.time.w, 0.0);
+    float3 color = source;
+    float strength = clamp(u.time.w, 0.0, 1.5);
+    float weight = min(1.0, strength);
     if (u.extras.x < 0.5) {
         return float4(color, 1.0);
     }
@@ -68,44 +71,47 @@ fragment float4 fx_fragment(
     float3 starColor = u.color.rgb;
     float3 white = float3(1.0, 0.98, 1.0);
 
-    // Soft halo behind the face keeps the constellation readable on bright footage.
-    float halo = exp(-dot(q * float2(0.9, 1.05), q * float2(0.9, 1.05)) * 2.0);
-    color = mix(color, color * 0.66 + starColor * 0.075, halo * 0.80);
+    // v1.1 look: a lighter, more restrained constellation tiara. Keep most of
+    // the camera untouched; only a very soft cool halo supports readability.
+    float halo = exp(-dot(q * float2(0.84, 1.08), q * float2(0.84, 1.08)) * 2.6);
+    color = mix(color, color * 0.84 + starColor * 0.025, halo * 0.42 * weight);
 
-    // Tiara orbit: an ellipse arched across the forehead.
-    float2 ellipsePoint = float2(q.x / 0.66, (q.y + 0.19) / 0.43);
-    float ellipseRadius = length(ellipsePoint);
-    float arch = exp(-pow((ellipseRadius - 1.0) * 11.5, 2.0));
-    arch *= smoothstep(0.16, -0.08, q.y);
-    float arcPulse = 0.72 + 0.28 * sin(q.x * 18.0 - u.time.x * 2.8);
-    color += starColor * arch * arcPulse * (0.24 + 0.34 * strength);
+    // Two fine orbital arcs replace the previous heavy full-ellipse outline.
+    float2 arcPoint = float2(q.x / 0.72, (q.y + 0.24) / 0.48);
+    float arcRadius = length(arcPoint);
+    float arcMask = smoothstep(0.10, -0.34, q.y);
+    float upperArc = exp(-pow((arcRadius - 1.0) * 22.0, 2.0)) * arcMask;
+    float innerArc = exp(-pow((arcRadius - 0.90) * 24.0, 2.0)) * smoothstep(-0.06, -0.34, q.y);
+    float arcPulse = 0.74 + 0.26 * sin(q.x * 15.0 - u.time.x * 1.9);
+    color += mix(starColor, white, 0.20) * (upperArc * 0.36 + innerArc * 0.14) * arcPulse * weight;
 
-    // Five main constellation stars + two lower eye-corner glints.
-    float twinkle = 0.8 + 0.2 * sin(u.time.x * 3.1);
+    // A compact seven-point tiara, with fine constellation links between nodes.
     float stars = 0.0;
-    stars += sm_star(q, float2(-0.46, -0.30), 0.070);
-    stars += sm_star(q, float2(-0.23, -0.55), 0.060);
-    stars += sm_star(q, float2(0.00, -0.63), 0.085);
-    stars += sm_star(q, float2(0.23, -0.55), 0.060);
-    stars += sm_star(q, float2(0.46, -0.30), 0.070);
-    stars += sm_star(q, float2(-0.53, 0.08), 0.038);
-    stars += sm_star(q, float2(0.53, 0.08), 0.038);
-    color += mix(starColor, white, 0.56) * stars * twinkle * (0.34 + 0.58 * strength);
+    stars += sm_star(q, float2(-0.38, -0.30), 0.044);
+    stars += sm_star(q, float2(-0.20, -0.47), 0.038);
+    stars += sm_star(q, float2(0.00, -0.55), 0.056);
+    stars += sm_star(q, float2(0.20, -0.47), 0.038);
+    stars += sm_star(q, float2(0.38, -0.30), 0.044);
+    stars += sm_star(q, float2(-0.55, 0.06), 0.024);
+    stars += sm_star(q, float2(0.55, 0.06), 0.024);
+    float twinkle = 0.84 + 0.16 * sin(u.time.x * 2.7);
+    color += mix(starColor, white, 0.50) * stars * twinkle * (0.28 + 0.42 * weight);
 
-    // A dotted silver bridge under the eyes, like a delicate mask rim.
-    float dots = 0.0;
-    for (int i = -2; i <= 2; i++) {
-        float x = float(i) * 0.13;
-        float y = 0.18 + 0.045 * cos(float(i) * 1.4);
-        dots += sm_dot(q, float2(x, y), 0.020);
-    }
-    float blink = 0.55 + 0.45 * sin(u.time.x * 1.7);
-    color += starColor * dots * blink * (0.20 + 0.34 * strength);
+    float links = 0.0;
+    links += sm_link(q, float2(-0.38, -0.30), float2(-0.20, -0.47), 0.014);
+    links += sm_link(q, float2(-0.20, -0.47), float2(0.00, -0.55), 0.014);
+    links += sm_link(q, float2(0.00, -0.55), float2(0.20, -0.47), 0.014);
+    links += sm_link(q, float2(0.20, -0.47), float2(0.38, -0.30), 0.014);
+    links += sm_link(q, float2(-0.38, -0.30), float2(-0.55, 0.06), 0.012);
+    links += sm_link(q, float2(0.38, -0.30), float2(0.55, 0.06), 0.012);
+    links += sm_link(q, float2(-0.55, 0.06), float2(-0.38, -0.30), 0.012);
+    links += sm_link(q, float2(0.55, 0.06), float2(0.38, -0.30), 0.012);
+    color += mix(starColor, white, 0.28) * links * (0.06 + 0.05 * weight) * (0.82 + 0.18 * arcPulse);
 
-    // A faint orbital line behind the stars.
-    float orbit = exp(-pow((length(q * float2(0.82, 1.0)) - 1.06) * 16.0, 2.0));
-    orbit *= smoothstep(-0.1, 0.55, q.y);
-    color += starColor * orbit * 0.10 * (0.5 + 0.5 * sin(u.time.x * 1.1));
+    // One quiet orbital line behind the tiara.
+    float orbit = exp(-pow((length(q * float2(0.88, 0.96)) - 1.02) * 20.0, 2.0));
+    orbit *= smoothstep(-0.15, 0.48, q.y);
+    color += starColor * orbit * 0.04 * (0.55 + 0.45 * sin(u.time.x * 1.1));
 
     return float4(saturate(color), 1.0);
 }

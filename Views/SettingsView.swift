@@ -6,6 +6,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var showRestoreConfirm = false
+    @State private var showDiagnostics = false
 
     var body: some View {
         ZStack {
@@ -16,6 +17,7 @@ struct SettingsView: View {
                     permissionSection
                     reviewerSection
                     librarySection
+                    diagnosticsSection
                     aboutSection
                 }
                 .padding(.horizontal, 20)
@@ -29,6 +31,9 @@ struct SettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("内置包、名称与参数会还原为初始状态；你创建或导入的副本不受影响。")
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsView().environmentObject(model)
         }
     }
 
@@ -206,9 +211,32 @@ struct SettingsView: View {
             HStack {
                 Text("HandVFX").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(VFXTheme.textSecondary)
                 Spacer()
-                Text("v1.0 (1)").font(.system(size: 11, design: .monospaced)).foregroundStyle(VFXTheme.textMuted)
+                Text(appVersionText).font(.system(size: 11, design: .monospaced)).foregroundStyle(VFXTheme.textMuted)
             }
         }
+    }
+
+    private var diagnosticsSection: some View {
+        settingsCard(title: "诊断日志", eyebrow: "Local Diagnostics") {
+            Text("记录相机、效果加载、脚本耗时、手势识别数量和录制事件，仅保存在本机。")
+                .font(.system(size: 12))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showDiagnostics = true
+            } label: {
+                Label("查看本地诊断日志（\(model.diagnostics.count)）", systemImage: "doc.text.magnifyingglass")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+        }
+    }
+
+    private var appVersionText: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "v\(short) (\(build))"
     }
 
     private func settingsCard<Content: View>(title: String, eyebrow: String, @ViewBuilder content: () -> Content) -> some View {

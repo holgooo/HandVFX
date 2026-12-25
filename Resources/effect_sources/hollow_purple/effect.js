@@ -80,6 +80,7 @@ function hpMeasure(ctx) {
   const exitThreshold = threshold * 1.35;
   return {
     valid: true,
+    count: valid.length,
     tipDistance: tipDistance,
     threshold: threshold,
     exitThreshold: exitThreshold,
@@ -285,4 +286,10 @@ export function onFrame(ctx) {
   } else {
     hpPrevMid = null;
   }
+  // Diagnostic channels (ignored by the shipped shader): tip distance,
+  // threshold, valid hand count, state machine state.
+  ctx.setUniform("extra0", m.valid ? m.tipDistance : -1);
+  ctx.setUniform("extra1", m.valid ? m.threshold : -1);
+  ctx.setUniform("extra2", m.count);
+  ctx.setUniform("extra3", hpState);
 }
