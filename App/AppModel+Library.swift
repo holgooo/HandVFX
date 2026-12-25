@@ -101,8 +101,29 @@ extension AppModel {
     // MARK: - Import / Files / share hand-off
 
     func handleIncomingURL(_ url: URL) {
-        guard url.pathExtension.lowercased() == "fxpkg" else { return }
-        prepareImport(url: url)
+        let ext = url.pathExtension.lowercased()
+        if ext == "fxpkg" {
+            prepareImport(url: url)
+        } else if ModelImportService.supportedExtensions.contains(ext) {
+            importIncomingModel(url)
+        }
+    }
+
+    func importIncomingModel(_ url: URL) {
+        guard let modelRepository else {
+            alert = IdentifiedMessage(title: "模型库不可用", message: "无法打开本地 3D 模型仓库。")
+            return
+        }
+        isModelLibraryPresented = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let asset = try await modelRepository.importModel(from: url)
+                self.showToast("已导入模型：\(asset.name)")
+            } catch {
+                self.presentError("无法导入 3D 模型", error)
+            }
+        }
     }
 
     func prepareImport(url: URL) {

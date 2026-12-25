@@ -63,6 +63,7 @@ final class AppModel: ObservableObject {
     @Published var isSettingsPresented = false
     @Published var isParamSheetPresented = false
     @Published var pendingRecordingURL: URL?
+    @Published var isModelLibraryPresented = false
     @Published var hollowDebugOverlay = false
     @Published var hollowDebugTick = 0
     var hollowLastFrameMs: Double = 0
@@ -78,6 +79,7 @@ final class AppModel: ObservableObject {
     // MARK: - Services and private runtime state
 
     let repository: EffectRepository?
+    let modelRepository: ModelRepository?
     let renderer: Renderer?
     let cameraController = CameraController()
     let tracker = VisionTracker()
@@ -119,6 +121,7 @@ final class AppModel: ObservableObject {
         photoAccess = PhotoSaver.authorizationStatus()
         reviewMode = UserDefaults.standard.bool(forKey: Self.reviewModeKey)
         repository = try? EffectRepository()
+        modelRepository = try? ModelRepository()
         renderer = Renderer()
         configureCameraCallbacks()
         configureTrackerCallbacks()

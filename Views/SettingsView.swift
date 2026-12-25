@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showRestoreConfirm = false
     @State private var showDiagnostics = false
+    @State private var showModelLibrary = false
 
     var body: some View {
         ZStack {
@@ -17,6 +18,7 @@ struct SettingsView: View {
                     permissionSection
                     reviewerSection
                     librarySection
+                    modelSection
                     diagnosticsSection
                     aboutSection
                 }
@@ -34,6 +36,15 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showDiagnostics) {
             DiagnosticsView().environmentObject(model)
+        }
+        .fullScreenCover(isPresented: $showModelLibrary) {
+            if let repository = model.modelRepository {
+                ModelLibraryView(repository: repository)
+                    .environmentObject(model)
+            } else {
+                Color.black.ignoresSafeArea()
+                    .overlay(Text("本地 3D 模型库不可用").foregroundStyle(.white))
+            }
         }
     }
 
@@ -197,6 +208,29 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(VFXTheme.amber)
                 }
+            }
+        }
+    }
+
+    private var modelSection: some View {
+        settingsCard(title: "3D 模型", eyebrow: "Model Library") {
+            Text("管理本机 3D 模型：从“文件”导入 USDZ / OBJ / STL，查看面数与大小，重命名、复制、设为默认，并标定真实高度。模型只保存在本机。")
+                .font(.system(size: 12))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showModelLibrary = true
+            } label: {
+                Label("打开 3D 模型库", systemImage: "cube.transparent")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(model.modelRepository == nil)
+            if model.modelRepository == nil {
+                Text("模型库初始化失败，请重启 App 或查看诊断日志。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.orange)
             }
         }
     }

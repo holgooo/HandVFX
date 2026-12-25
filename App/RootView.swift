@@ -41,6 +41,15 @@ struct RootView: View {
             ImportConfirmationView(inspected: inspected)
                 .environmentObject(model)
         }
+        .fullScreenCover(isPresented: $model.isModelLibraryPresented) {
+            if let repository = model.modelRepository {
+                ModelLibraryView(repository: repository)
+                    .environmentObject(model)
+            } else {
+                Color.black.ignoresSafeArea()
+                    .overlay(Text("本地 3D 模型库不可用").foregroundStyle(.white))
+            }
+        }
         .alert(item: $model.alert) { item in
             alert(for: item)
         }
