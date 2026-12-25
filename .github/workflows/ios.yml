@@ -38,6 +38,8 @@ jobs:
             build 2>&1 | tee build.log
 
       - name: Run unit tests on an available iPhone Simulator
+        env:
+          HANDVFX_SNAPSHOT_DIR: ${{ github.workspace }}/hollow-snapshots
         run: |
           set -o pipefail
           UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
@@ -60,6 +62,7 @@ jobs:
           path: |
             build.log
             test.log
+            hollow-snapshots/*.png
 
   device-sdk-compile:
     runs-on: macos-latest

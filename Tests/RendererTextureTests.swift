@@ -1,6 +1,8 @@
 import XCTest
 import Metal
 import CoreVideo
+import CoreImage
+import UIKit
 import Darwin
 @testable import HandVFX
 
@@ -70,6 +72,7 @@ final class RendererTextureTests: XCTestCase {
         let output = try XCTUnwrap(
             renderer.renderHollowPurple(camera: camera, width: width, height: height, state: state)
         )
+        writeSnapshot(output, named: "hollow-charge.png")
         CVPixelBufferLockBaseAddress(output, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(output, .readOnly) }
         let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(output)).assumingMemoryBound(to: UInt8.self)
@@ -82,6 +85,52 @@ final class RendererTextureTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(brightest, 30, "The native charge orb should be visible over a black camera frame")
+
+        var gather = state
+        gather.phase = .gather
+        gather.charge = 0
+        gather.gatherProgress = 0.72
+        let gatherOutput = try XCTUnwrap(
+            renderer.renderHollowPurple(camera: camera, width: width, height: height, state: gather)
+        )
+        writeSnapshot(gatherOutput, named: "hollow-gather.png")
+
+        var flight = state
+        flight.phase = .flight
+        flight.charge = 1
+        flight.flightProgress = 0.6
+        flight.flightCenter = SIMD2<Float>(0.55, 0.43)
+        flight.flightRadius = 0.20
+        flight.flightDirection = SIMD2<Float>(0.55, -0.75)
+        flight.releaseAge = 0.38
+        flight.flash = 0.08
+        flight.shakePixels = 7
+        let flightOutput = try XCTUnwrap(
+            renderer.renderHollowPurple(camera: camera, width: width, height: height, state: flight)
+        )
+        writeSnapshot(flightOutput, named: "hollow-flight.png")
+
+        var impact = state
+        impact.phase = .impact
+        impact.flightCenter = SIMD2<Float>(0.55, 0.43)
+        impact.impactAge = 0.16
+        impact.impactStrength = 1
+        impact.flash = 0.30
+        impact.shakePixels = 14
+        let impactOutput = try XCTUnwrap(
+            renderer.renderHollowPurple(camera: camera, width: width, height: height, state: impact)
+        )
+        writeSnapshot(impactOutput, named: "hollow-impact.png")
+    }
+
+    private func writeSnapshot(_ buffer: CVPixelBuffer, named name: String) {
+        guard let directory = ProcessInfo.processInfo.environment["HANDVFX_SNAPSHOT_DIR"], !directory.isEmpty else { return }
+        let url = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let ciImage = CIImage(cvPixelBuffer: buffer)
+        guard let cgImage = CIContext().createCGImage(ciImage, from: ciImage.extent),
+              let data = UIImage(cgImage: cgImage).pngData() else { return }
+        try? data.write(to: url.appendingPathComponent(name))
     }
 
     private func makeBlackPixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {
