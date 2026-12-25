@@ -659,7 +659,7 @@ final class AppModel: ObservableObject {
             alert = IdentifiedMessage(title: "无法启用效果", message: "Metal 渲染器不可用或本地库未打开。")
             return
         }
-        logDiagnostic("启用效果 · \(manifest.name) · 权限=\(manifest.permissions.joined(separator: ","))")
+        logDiagnostic("启用效果 · \(manifest.name) · 权限=\(manifest.permissions.map(\.rawValue).joined(separator: ","))")
         let shader: String
         do {
             shader = try repository.loadShader(for: effect)
