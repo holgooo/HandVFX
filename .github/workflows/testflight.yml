@@ -26,6 +26,9 @@ jobs:
           sudo xcode-select -s "$latest/Contents/Developer"
           echo "Selected $latest"
 
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Show Apple toolchain
         run: |
           xcodebuild -version

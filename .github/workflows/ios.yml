@@ -20,6 +20,9 @@ jobs:
           sudo xcode-select -s "$latest/Contents/Developer"
           echo "Selected $latest"
 
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Show Apple toolchain
         run: |
           sw_vers
@@ -84,6 +87,9 @@ jobs:
           latest="$(ls -d /Applications/Xcode*.app | sed -E 's/.*Xcode_([0-9.]+)\.app/\1 &/' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2-)"
           sudo xcode-select -s "$latest/Contents/Developer"
           echo "Selected $latest"
+
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
 
       - name: Show Apple toolchain
         run: |
