@@ -20,6 +20,7 @@ struct ModelLibraryView: View {
     @ObservedObject var repository: ModelRepository
 
     @State private var showImporter = false
+    @State private var showScanner = false
     @State private var message: ModelLibraryMessage?
     @State private var selection: ModelSelection?
     @State private var statusText: String?
@@ -94,6 +95,14 @@ struct ModelLibraryView: View {
             ModelDetailView(repository: repository, asset: selected.asset)
                 .environmentObject(appModel)
         }
+        .fullScreenCover(isPresented: $showScanner, onDismiss: {
+            appModel.resumeCameraAfterExclusiveFeature()
+        }) {
+            ScanFlowView(repository: repository) { asset in
+                statusText = "扫描完成：\(asset.name)"
+            }
+            .environmentObject(appModel)
+        }
         .alert(item: $message) { item in
             Alert(title: Text(item.title), message: Text(item.text), dismissButton: .default(Text("知道了")))
         }
@@ -109,6 +118,32 @@ struct ModelLibraryView: View {
                     .foregroundStyle(VFXTheme.textPrimary)
             }
             Spacer()
+            Button {
+                guard ScanSupport.isSupported else {
+                    message = ModelLibraryMessage(
+                        title: "此设备不支持扫描",
+                        message: "Object Capture 需要带 LiDAR 的 iPhone 真机，模拟器不支持。你仍然可以导入已有 USDZ / OBJ / STL 模型。"
+                    )
+                    return
+                }
+                guard appModel.suspendCameraForExclusiveFeature() else {
+                    message = ModelLibraryMessage(
+                        title: "现在不能扫描",
+                        message: "特效相机正在录制或保存，请先结束录制再开始 Object Capture。"
+                    )
+                    return
+                }
+                showScanner = true
+            } label: {
+                Label("扫描", systemImage: "cube.transparent")
+                    .font(.system(size: 13, weight: .bold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(Color.green.opacity(0.18), in: Capsule())
+                    .overlay(Capsule().stroke(Color.green.opacity(0.45), lineWidth: 1))
+            }
+            .foregroundStyle(VFXTheme.textPrimary)
+            .disabled(repository.isImporting)
             Button {
                 showImporter = true
             } label: {

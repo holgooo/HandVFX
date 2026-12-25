@@ -256,6 +256,24 @@ final class AppModel: ObservableObject {
 
     // MARK: - Camera configuration
 
+    /// Stops the 2D capture pipeline before a feature that owns the camera
+    /// (Object Capture / AR) starts. Refuses while a recording is in progress.
+    @discardableResult
+    func suspendCameraForExclusiveFeature() -> Bool {
+        guard !isRecording, !isPreparingRecording, !isFinalizing else { return false }
+        cameraController.stop()
+        isSessionRunning = false
+        return true
+    }
+
+    func resumeCameraAfterExclusiveFeature() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, self.cameraAccess == .authorized, !self.isRecording else { return }
+            self.startCameraIfAuthorized()
+        }
+    }
+
     func startCameraIfAuthorized() {
         guard cameraAccess == .authorized else { return }
         refreshAvailableFormats(preferHD60: true)
