@@ -330,8 +330,10 @@ final class HollowPurpleStateMachine {
             speed = lastPalmSpeed
             sizeHistory.append((now, palmSize))
             while let first = sizeHistory.first, now - first.time > 0.35 { sizeHistory.removeFirst() }
-            if let reference = sizeHistory.first(where: { now - $0.time >= HollowPurpleConfig.palmGrowthWindow }),
-               now - reference.time <= 0.27, reference.size > 0.001 {
+            let candidates = sizeHistory.filter { now - $0.time >= HollowPurpleConfig.palmGrowthWindow }
+            if let reference = candidates.min(by: {
+                abs((now - $0.time) - 0.12) < abs((now - $1.time) - 0.12)
+            }), reference.size > 0.001 {
                 growth = palmSize / reference.size - 1
             }
         } else {
