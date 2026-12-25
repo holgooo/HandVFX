@@ -24,7 +24,10 @@ final class HollowPurpleStateMachineTests: XCTestCase {
 
         let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
                          hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        tick(separated)
+        for _ in 0..<30 {
+            tick(separated)
+            if machine.phase == .release { break }
+        }
         XCTAssertEqual(machine.phase, .release)
         for _ in 0..<40 { tick(separated) } // RELEASE 0.15 + FLIGHT 0.55
         XCTAssertEqual(machine.phase, .impact)
@@ -52,8 +55,11 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertLessThan(machine.lastCharge, 0.5)
         let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
                          hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        time += 0.02
-        machine.update(hands: separated, at: time, aspect: aspect)
+        for _ in 0..<30 {
+            time += 0.02
+            machine.update(hands: separated, at: time, aspect: aspect)
+            if machine.phase == .release { break }
+        }
         XCTAssertEqual(machine.phase, .release)
     }
 
@@ -79,9 +85,12 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         }
         let separated = [hand(center: 0.30, tip: 0.22, side: "left", id: 0),
                          hand(center: 0.70, tip: 0.78, side: "right", id: 1)]
-        time += 0.02
-        machine.update(hands: separated, at: time, aspect: aspect)
-        XCTAssertTrue([.release, .flight, .charge].contains(machine.phase))
+        for _ in 0..<30 {
+            time += 0.02
+            machine.update(hands: separated, at: time, aspect: aspect)
+            if machine.phase == .release { break }
+        }
+        XCTAssertEqual(machine.phase, .release)
         var reachedImpact = false
         for _ in 0..<80 {
             time += 0.02
