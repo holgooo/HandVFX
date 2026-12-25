@@ -414,8 +414,9 @@ final class AppModel: ObservableObject {
             if time - lastNativeHollowDiagnosticAt >= 1.0 {
                 lastNativeHollowDiagnosticAt = time
                 logDiagnostic(String(
-                    format: "原生输出 · %@ charge=%.2f 指尖距=%.3f 掌速=%.2f 粒子=%d",
+                    format: "原生输出 · %@ charge=%.2f 指尖距=%.3f 汇聚=%.2f 蓝=%.2f 红=%.2f 掌速=%.2f 粒子=%d",
                     nativeState.phase.rawValue, nativeState.charge, nativeState.tipDistance,
+                    nativeState.gatherProgress, nativeState.blueOrbProgress, nativeState.redOrbProgress,
                     nativeState.palmSpeed, nativeState.particles.count
                 ))
             }

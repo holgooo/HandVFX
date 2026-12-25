@@ -16,10 +16,10 @@ enum HollowPurpleConfig {
     static let gatherDistance: Float = 0.20
     static let gatherExitDistance: Float = 0.24
     static let releaseDistance: Float = 0.32
-    static let gatherConvergeStart: Float = 0.55
-    static let gatherRadiusStartPx: Float = 18
-    static let gatherRadiusReadyPx: Float = 55
-    static let gatherRadiusFusedPx: Float = 110
+    static let gatherConvergeStart: Float = 0.30
+    static let gatherRadiusStartPx: Float = 40
+    static let gatherRadiusReadyPx: Float = 80
+    static let gatherRadiusFusedPx: Float = 160
     static let gatherConfirm: Double = 0.12
     static let gatherDuration: Double = 0.50
     static let chargeDuration: Double = 1.20
@@ -348,8 +348,13 @@ final class HollowPurpleStateMachine {
                         (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * redGrowth
                     let blueRadiusPx = blueBase + (HollowPurpleConfig.gatherRadiusFusedPx - blueBase) * convergenceProgress
                     let redRadiusPx = redBase + (HollowPurpleConfig.gatherRadiusFusedPx - redBase) * convergenceProgress
-                    let blueCenter = left.tip + (mid - left.tip) * convergenceProgress
-                    let redCenter = right.tip + (mid - right.tip) * convergenceProgress
+                    // Stay locked to each index fingertip for most of the
+                    // approach; only the final close range pulls the centres
+                    // together (ease-in), so the red orb never feels sucked
+                    // toward the screen centre while the hands are apart.
+                    let centerBlend = convergenceProgress * convergenceProgress
+                    let blueCenter = left.tip + (mid - left.tip) * centerBlend
+                    let redCenter = right.tip + (mid - right.tip) * centerBlend
                     gatherAccumulator += Float(dt) * 40
                     while gatherAccumulator >= 1 {
                         gatherAccumulator -= 1

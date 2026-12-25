@@ -65,8 +65,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(state?.hasSecondHand, true)
         XCTAssertEqual(state?.redOrbProgress ?? 0, 1, accuracy: 0.05)
         let farProgress = state?.gatherProgress ?? 0
-        XCTAssertGreaterThan(farProgress, 0.1)
-        XCTAssertLessThan(farProgress, 0.8, "The balls should be on their way but not fused while fingers stay far")
+        XCTAssertLessThan(farProgress, 0.05, "Far-apart hands keep both orbs locked on their own index fingertips")
 
         var fused = false
         for _ in 0..<80 {
@@ -150,6 +149,14 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .gather)
         XCTAssertEqual(seen, [.gather])
         XCTAssertEqual(machine.lastCharge, 0)
+    }
+
+    func testGatherOrbSizesAndAlignmentConstants() {
+        XCTAssertGreaterThanOrEqual(HollowPurpleConfig.gatherRadiusStartPx, 36, "Initial orbs must be at least 2× the old 18px")
+        XCTAssertEqual(HollowPurpleConfig.gatherRadiusFusedPx, HollowPurpleConfig.gatherRadiusReadyPx * 2)
+        XCTAssertEqual(HollowPurpleConfig.gatherRadiusFusedPx, 160)
+        XCTAssertLessThanOrEqual(HollowPurpleConfig.gatherConvergeStart, 0.30)
+        XCTAssertGreaterThan(HollowPurpleConfig.gatherConvergeStart, HollowPurpleConfig.gatherDistance)
     }
 
     /// Builds a compact 21-point hand whose palm average and index tip are known.

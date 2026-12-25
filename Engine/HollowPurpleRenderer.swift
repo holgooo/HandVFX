@@ -250,8 +250,9 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         switch state.phase {
         case .gather:
             let converge = state.hasSecondHand ? state.gatherProgress : 0
-            let blueCenter = state.leftTip + (state.orbMid - state.leftTip) * converge
-            let redCenter = state.rightTip + (state.orbMid - state.rightTip) * state.redOrbProgress
+            let centerBlend = converge * converge
+            let blueCenter = state.leftTip + (state.orbMid - state.leftTip) * centerBlend
+            let redCenter = state.rightTip + (state.orbMid - state.rightTip) * centerBlend
             u.left = SIMD4<Float>(blueCenter.x, blueCenter.y, max(0.003, blueRadius), 1)
             u.right = SIMD4<Float>(
                 redCenter.x, redCenter.y, max(0.003, redRadius),
