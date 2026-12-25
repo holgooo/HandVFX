@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 #if !targetEnvironment(simulator)
 import RealityKit
 #endif

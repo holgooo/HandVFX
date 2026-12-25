@@ -87,15 +87,10 @@ struct ScanFlowView: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
             Spacer()
-            if canChangeQuality {
-                Picker("质量", selection: $controller.quality) {
-                    ForEach(ScanQuality.allCases) { quality in
-                        Text(quality.title).tag(quality)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 172)
-            }
+            Text("iOS 设备端 · reduced")
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 9).frame(height: 28)
+                .background(.black.opacity(0.48), in: Capsule())
         }
         .padding(.top, 6)
         .padding(.horizontal, 4)

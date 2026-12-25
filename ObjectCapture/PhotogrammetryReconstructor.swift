@@ -16,12 +16,10 @@ enum PhotogrammetryReconstructor {
         var configuration = PhotogrammetrySession.Configuration()
         configuration.checkpointDirectory = checkpointsDirectory
         let session = try PhotogrammetrySession(input: imagesDirectory, configuration: configuration)
-        let detail: PhotogrammetrySession.Request.Detail
-        switch quality {
-        case .reduced: detail = .reduced
-        case .medium: detail = .medium
-        case .full: detail = .full
-        }
+        // The iOS SDK exposes only `.reduced` for on-device reconstruction;
+        // medium/full are macOS-only capabilities.
+        let detail: PhotogrammetrySession.Request.Detail = .reduced
+        _ = quality
         let request = PhotogrammetrySession.Request.modelFile(url: outputURL, detail: detail)
         try session.process(requests: [request])
         for try await output in session.outputs {

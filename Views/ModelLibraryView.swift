@@ -122,14 +122,14 @@ struct ModelLibraryView: View {
                 guard ScanSupport.isSupported else {
                     message = ModelLibraryMessage(
                         title: "此设备不支持扫描",
-                        message: "Object Capture 需要带 LiDAR 的 iPhone 真机，模拟器不支持。你仍然可以导入已有 USDZ / OBJ / STL 模型。"
+                        text: "Object Capture 需要带 LiDAR 的 iPhone 真机，模拟器不支持。你仍然可以导入已有 USDZ / OBJ / STL 模型。"
                     )
                     return
                 }
                 guard appModel.suspendCameraForExclusiveFeature() else {
                     message = ModelLibraryMessage(
                         title: "现在不能扫描",
-                        message: "特效相机正在录制或保存，请先结束录制再开始 Object Capture。"
+                        text: "特效相机正在录制或保存，请先结束录制再开始 Object Capture。"
                     )
                     return
                 }

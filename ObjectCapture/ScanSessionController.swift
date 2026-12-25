@@ -4,15 +4,12 @@ import SwiftUI
 import RealityKit
 
 enum ScanQuality: String, CaseIterable, Identifiable {
-    case reduced, medium, full
+    // On-device iOS photogrammetry currently supports only `.reduced`.
+    case reduced
 
     var id: String { rawValue }
     var title: String {
-        switch self {
-        case .reduced: return "快速"
-        case .medium: return "均衡"
-        case .full: return "精细"
-        }
+        "设备端"
     }
 }
 
@@ -52,7 +49,7 @@ final class ScanSessionController: ObservableObject {
     @Published private(set) var reconstructionProgress: Double = 0
     @Published private(set) var outputURL: URL?
     @Published private(set) var objectCannotFlip = false
-    @Published var quality: ScanQuality = .medium
+    @Published var quality: ScanQuality = .reduced
 
     let jobDirectory: URL
     let imagesDirectory: URL
