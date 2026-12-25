@@ -8,7 +8,8 @@
 > 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #17（commit `6eca059`）在 GitHub 托管的 `macos-latest` 上完成两个任务：**iOS 模拟器 Debug 构建 + `xcodebuild test`：Executed 19 tests, with 0 failures**；以及 **iPhone SDK（generic iOS device）Release 无签名编译成功**（`** BUILD SUCCEEDED **`）。这不是签名安装或真机运行；真机仍待验收。运行页：https://github.com/holgooo/HandVFX/actions/runs/51582673179 。  
 > 2026-12-25：已登记 Bundle ID `com.88boy.handvfx`（Team `PA6PH9HVG5`，App Store Connect App ID `6851978826`，App 名 `HandVFX`，SKU `handvfx-ios-001`）。run #20 在改 Bundle ID 后仍通过模拟器构建、19 项测试及 Release device SDK 编译。换用 Admin 角色的 App Store Connect API Key 后，`TestFlight upload` run #2 **archive、export、upload 全成功**（`** EXPORT SUCCEEDED **` / `Upload succeeded`），上传 build `1.0 (1)`；App Store Connect 处理状态 `VALID`，内部测试状态 `IN_BETA_TESTING`，已加入内部组 `HandVFX Internal` 并邀请 `344907663@qq.com`（`autoNotifyEnabled = true`）。**真机尚未安装验收**：需要用户在 iPhone 上通过 TestFlight 接受邀请并安装。
 > 2026-12-25 真机首测反馈“录制无特效”：TestFlight build 1 的截图显示 `onFrame 超过 4ms 安全预算`。根因是 4ms 计时把 `ctx` JSON 解析/命令收集、Swift JSON 编解码以及脚本排队等待也算进了用户 `onFrame`。已把 harness 拆为 prepare / execute / collect 三阶段，只对用户入口调用计时，并把看门狗改为在真正开始执行 JS 时才启动；同时新增真实 harness 预检测试。常规 CI run #23 通过 **20 项测试**。`TestFlight upload` run #3 已上传 **1.0 (3)**（`VALID`、`IN_BETA_TESTING`）并加入 `HandVFX Internal`；需在 TestFlight 安装 build 3 重新验证。**这仍是模拟器测试+真机上传，不等于真机验收通过。**
-> 2026-12-25 追加（build 4）：实机反馈“星轨面具不美观、虚式·茈无可见效果”。已增加**本地诊断日志页**（设置 → 诊断日志，可一键复制全部）与运行时遥测（最近一秒识别手数/置信度/指尖距离和阈值、脚本命令计数、效果加载/故障/录制事件）。虚式·茈把 `extra0..3` 用作诊断通道：`[指尖距离, 阈值, 有效手数, 状态(0空闲/1聚拢/2蓄力/3发射/4冷却)]`，不影响着色器；星轨面具改为更轻的七点星座冠 + 细连线双弧，去掉全屏重染色与下眼睑圆点。常规 CI run #26 成功；`TestFlight upload` run #4 已上传 **1.0 (4)**（`VALID`、`IN_BETA_TESTING`）并加入内部组，等待用户在真机安装并反馈日志。**美术观感与虚式·茈触发仍待真机确认。**
+> 2026-12-25 追加（build 4）：实机反馈“星轨面具不美观、虚式·茈无可见效果”。已增加**本地诊断日志页**（设置 → 诊断日志，可一键复制全部）与运行时遥测（最近一秒识别手数/置信度/掌距和阈值、脚本命令计数、效果加载/故障/录制事件）。虚式·茈把 `extra0..3` 用作诊断通道：`[掌心距离, 掌心阈值, 有效手数, 状态(0空闲/1聚拢/2蓄力/3发射/4冷却)]`，不影响着色器；星轨面具改为更轻的七点星座冠 + 细连线双弧，去掉全屏重染色与下眼睑圆点。常规 CI run #26 成功；`TestFlight upload` run #4 已上传 **1.0 (4)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。  
+> 2026-12-25 build 5：真机 build 4 日志确认脚本/GPU 正常（`extra` 有手数）但 Vision 只检出 1 只手（`手=1 [手1=right/1.00/指尖0.85]`），因此双手条件从未满足。已将聚拢判据从“食指指尖距离”改为更耐受遮挡的“双掌掌心距离”（阈值 = 夹在 0.16–0.55 的 `(两手掌尺度之和)×1.45`），保留 0.30s 蓄力、推出速度、冷却与单次发射逻辑；内置合成手势回归测试仍通过。**仍需真机双手同时入镜确认 Vision 能返回 2 只手，build 5 尚待上传验证。**
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -71,6 +72,7 @@
 - 已上传 build `1.0 (1)`，状态 `VALID`、`IN_BETA_TESTING`；内部组 `HandVFX Internal` 已包含该 build，测试者 `344907663@qq.com` 已邀请。`Info.plist` 的版本字段已改为 `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)`，下次上传会使用新的 build number，避免重复版本号。
 - 真机首测的 4ms 误报修复后，已上传 build `1.0 (3)` 并同样加入内部组；后续请以 build 3 为回归对象。`ScriptRuntime` 现在只对 prepare/collect 之外的用户 `onFrame` 执行窗口计时，看门狗同样从真正执行时启动。
 - build `1.0 (4)` 增加本地诊断页、识别/命令遥测与优化的星轨面具着色器，已加入 `HandVFX Internal`；真机安装后从“设置 → 诊断日志”复制最近日志即可继续定位虚式·茈为何未触发。
+- build 4 日志表明手部识别只返回 1 只手，所以下一步把聚拢条件改为双掌心距离，避免食指相触造成的遮挡误判；待 build 5 上传后复测。
 
 ### 前提
 

@@ -444,8 +444,9 @@ final class AppModel: ObservableObject {
                             let tip0 = snapshot.hands[0].points.indices.contains(8) ? snapshot.hands[0].points[8] : TrackedPoint(x: -1, y: -1, z: 0, confidence: 0)
                             let tip1 = snapshot.hands[1].points.indices.contains(8) ? snapshot.hands[1].points[8] : TrackedPoint(x: -1, y: -1, z: 0, confidence: 0)
                             let tipDistance = hypot(tip0.x - tip1.x, tip0.y - tip1.y)
-                            let threshold = max(0.055, (snapshot.hands[0].scale + snapshot.hands[1].scale) * 0.55)
-                            summary += " 指尖距离=\(String(format: "%.3f", tipDistance)) 阈值=\(String(format: "%.3f", threshold))"
+                            let palmDistance = hypot(snapshot.hands[0].palm.x - snapshot.hands[1].palm.x, snapshot.hands[0].palm.y - snapshot.hands[1].palm.y)
+                            let threshold = min(0.55, max(0.16, (snapshot.hands[0].scale + snapshot.hands[1].scale) * 1.45))
+                            summary += " 掌距=\(String(format: "%.3f", palmDistance)) 掌距阈值=\(String(format: "%.3f", threshold)) 指尖距=\(String(format: "%.3f", tipDistance))"
                         }
                         self.logDiagnostic(summary)
                     }

@@ -72,20 +72,24 @@ function hpMeasure(ctx) {
   const a = valid[0];
   const b = valid[1];
   const tipDistance = Math.hypot(a.tip.x - b.tip.x, a.tip.y - b.tip.y);
+  const palmDistance = Math.hypot(a.palm.x - b.palm.x, a.palm.y - b.palm.y);
   const palmMid = {
     x: (a.palm.x + b.palm.x) / 2,
     y: (a.palm.y + b.palm.y) / 2
   };
-  const threshold = Math.max(0.055, (a.scale + b.scale) * 0.55);
+  // Use palm centers rather than fingertips: Vision often merges two hands
+  // into one detection when the fingertips overlap to form the orb.
+  const threshold = Math.min(0.55, Math.max(0.16, (a.scale + b.scale) * 1.45));
   const exitThreshold = threshold * 1.35;
   return {
     valid: true,
     count: valid.length,
     tipDistance: tipDistance,
+    palmDistance: palmDistance,
     threshold: threshold,
     exitThreshold: exitThreshold,
     palmMid: palmMid,
-    separating: tipDistance > exitThreshold,
+    separating: palmDistance > exitThreshold,
     a: a,
     b: b
   };
@@ -163,7 +167,7 @@ function hpApply(ctx, m, dt) {
 
   if (m.valid) {
     hpLastSeen = ctx.time;
-    hpWasGathering = m.tipDistance < m.threshold;
+    hpWasGathering = m.palmDistance < m.threshold;
   } else {
     hpWasGathering = false;
   }
@@ -173,7 +177,7 @@ function hpApply(ctx, m, dt) {
       ctx.setUniform("active", 0);
       ctx.setUniform("focusIntensity", 0);
       ctx.setUniform("focus2Intensity", 0);
-      if (m.valid && m.tipDistance < m.threshold) hpEnter(ctx, HP_GATHER);
+      if (m.valid && m.palmDistance < m.threshold) hpEnter(ctx, HP_GATHER);
       break;
 
     case HP_GATHER:
@@ -288,7 +292,7 @@ export function onFrame(ctx) {
   }
   // Diagnostic channels (ignored by the shipped shader): tip distance,
   // threshold, valid hand count, state machine state.
-  ctx.setUniform("extra0", m.valid ? m.tipDistance : -1);
+  ctx.setUniform("extra0", m.valid ? m.palmDistance : -1);
   ctx.setUniform("extra1", m.valid ? m.threshold : -1);
   ctx.setUniform("extra2", m.count);
   ctx.setUniform("extra3", hpState);
