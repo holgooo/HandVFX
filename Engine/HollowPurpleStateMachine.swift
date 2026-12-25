@@ -38,6 +38,9 @@ enum HollowPurpleConfig {
     static let singleExitFactor: Float = 0.78
     static let singleConvergeStartFactor: Float = 1.40
     static let singleReleaseFactor: Float = 1.05
+    static let singlePushGrowth: Float = 0.10
+    static let singlePushSustain: Double = 0.06
+    static let singleLostCancel: Double = 2.0
     static let referenceWidth: Float = 1280
     static let maxParticles = 1500
     static let gatherBlue = SIMD4<Float>(70.0 / 255, 150.0 / 255, 1, 1)
@@ -163,6 +166,7 @@ final class HollowPurpleStateMachine {
     private var blueStartedAt: Double = 0
     private var redEnteredAt: Double?
     private var fusionHoldSince: Double?
+    private var pushReleaseSince: Double?
     private var blueGrowth: Float = 0
     private var redGrowth: Float = 0
     private var convergenceProgress: Float = 0
@@ -227,6 +231,7 @@ final class HollowPurpleStateMachine {
         blueStartedAt = time
         redEnteredAt = nil
         fusionHoldSince = nil
+        pushReleaseSince = nil
         blueGrowth = 0
         redGrowth = 0
         convergenceProgress = 0
@@ -263,6 +268,7 @@ final class HollowPurpleStateMachine {
         guard phase == .idle || phase == .gather || phase == .charge else { return }
         lastCharge = max(lastCharge, 0.82)
         phase = .charge
+        pushReleaseSince = nil
         gatherElapsed = HollowPurpleConfig.gatherDuration
         releaseCharge = lastCharge
         fire(at: now, directionSpeed: 0, mid: lastOrbMid)
@@ -284,6 +290,7 @@ final class HollowPurpleStateMachine {
             redGrowth = 0
             redEnteredAt = nil
             fusionHoldSince = nil
+            pushReleaseSince = nil
             convergenceProgress = 0
             lastFirstSeenAt = now
             phase = .gather
@@ -351,6 +358,7 @@ final class HollowPurpleStateMachine {
             : max(HollowPurpleConfig.releaseDistance, chargeStartTipDistance + 0.12)
         let shouldRelease = tipDistance > releaseDistance ||
             speed > HollowPurpleConfig.pushSpeed || growth > HollowPurpleConfig.palmGrowth
+        let lostCancelDuration = singleHandMode ? HollowPurpleConfig.singleLostCancel : HollowPurpleConfig.lostCancel
 
         switch phase {
         case .idle:
@@ -406,6 +414,7 @@ final class HollowPurpleStateMachine {
                         blueGrowth = 1
                         redGrowth = 1
                         self.fusionHoldSince = nil
+                        pushReleaseSince = nil
                         gatherAccumulator = 0
                     }
                 } else {
@@ -422,11 +431,45 @@ final class HollowPurpleStateMachine {
                         spawnGatherParticle(center: left.tip, radius: blueRadiusPx, color: HollowPurpleConfig.gatherBlue)
                     }
                 }
-            } else if now - lastFirstSeenAt > HollowPurpleConfig.lostCancel {
+            } else if now - lastFirstSeenAt > lostCancelDuration {
                 cancelGather(at: now)
             }
         case .charge:
-            if bothValid {
+            if singleHandMode {
+                if left != nil {
+                    // Keep charging while the real hand is visible even if the
+                    // thumb landmark flickers out. Only an intentional push
+                    // while pinched can release; opening the fingers must not.
+                    blueGrowth = 1
+                    redGrowth = 1
+                    chargeElapsed += dt
+                    let charge = Float(min(1, chargeElapsed / HollowPurpleConfig.chargeDuration))
+                    lastCharge = charge
+                    chargeAccumulator += Float(dt) * 120
+                    while chargeAccumulator >= 1 {
+                        chargeAccumulator -= 1
+                        spawnChargeParticle(center: mid, charge: charge)
+                    }
+                    if bothValid {
+                        let pinched = tipDistance <= gatherExitUse
+                        let pushing = pinched && growth > HollowPurpleConfig.singlePushGrowth
+                        if pushing {
+                            if pushReleaseSince == nil { pushReleaseSince = now }
+                            if now - (pushReleaseSince ?? now) >= HollowPurpleConfig.singlePushSustain {
+                                pushReleaseSince = nil
+                                fire(at: now, directionSpeed: speed, mid: mid)
+                            }
+                        } else {
+                            pushReleaseSince = nil
+                        }
+                    } else {
+                        pushReleaseSince = nil
+                    }
+                } else if now - lastFirstSeenAt > lostCancelDuration {
+                    pushReleaseSince = nil
+                    cancelGather(at: now)
+                }
+            } else if bothValid {
                 blueGrowth = 1
                 redGrowth = 1
                 chargeElapsed += dt
@@ -441,7 +484,7 @@ final class HollowPurpleStateMachine {
             } else if now - lastBothHandsAt > HollowPurpleConfig.lostCancel {
                 cancelGather(at: now)
             }
-            if phase == .charge, chargeElapsed > 20 { enterIdle(at: now) }
+            if !singleHandMode, phase == .charge, chargeElapsed > 20 { enterIdle(at: now) }
         case .release:
             if now - releaseStartedAt >= HollowPurpleConfig.releaseDuration {
                 phase = .flight
@@ -584,6 +627,7 @@ final class HollowPurpleStateMachine {
         firstHandKey = nil
         redEnteredAt = nil
         fusionHoldSince = nil
+        pushReleaseSince = nil
         blueGrowth = 0
         redGrowth = 0
         convergenceProgress = 0
@@ -637,7 +681,7 @@ final class HollowPurpleStateMachine {
             limit = min(limit, (mid.y - minY) / -dyPerWidth)
         }
         flightRangeW = max(0.16, min(0.82, limit))
-        flash = 0.6
+        flash = 0.52
         shake = 20
         spawnBurst(origin: mid, count: 200, speedLow: 0.25, speedHigh: 1.3, lifeLow: 0.25, lifeHigh: 0.75, sizeLow: 0.003, sizeHigh: 0.012, palette: [HollowPurpleConfig.hotWhite, HollowPurpleConfig.purple, HollowPurpleConfig.blueTint], gravity: 0, drag: 0.93)
     }
@@ -647,7 +691,7 @@ final class HollowPurpleStateMachine {
         impactStartedAt = now
         phaseStartedAt = now
         impactStrength = 0.65 + 0.35 * releaseCharge
-        flash = 1
+        flash = 0.92
         shake = 30
         let count = Int(300 + 300 * releaseCharge)
         // Collide with the visible camera/space boundary instead of detonating

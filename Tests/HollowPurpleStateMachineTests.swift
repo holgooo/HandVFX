@@ -201,7 +201,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         }
     }
 
-    func testSingleHandIndexBlueThumbRedPinchFusesChargeAndOpenReleases() {
+    func testSingleHandPinchChargesAndOnlyPinchedForwardPushReleases() {
         let machine = HollowPurpleStateMachine() // single-hand mode is the app default
         var time = 0.0
         var state: HollowPurpleRenderState?
@@ -225,14 +225,40 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             state = machine.update(hands: pinched, at: time, aspect: aspect)
         }
         XCTAssertLessThan(machine.lastCharge, 0.6)
-        var released = false
-        for _ in 0..<80 {
+        // Opening the fingers must NOT throw or cancel the charged effect.
+        for _ in 0..<30 {
             time += 0.02
             state = machine.update(hands: open, at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .charge, "Opening the fingers alone must not release or end the effect")
+        // Pinch again while pushing the hand toward the camera (palm scale grows).
+        let pushed = singleHand(indexTip: 0.56, thumbTip: 0.51, size: 0.15)
+        var released = false
+        for _ in 0..<100 {
+            time += 0.02
+            state = machine.update(hands: pushed, at: time, aspect: aspect)
             if machine.phase == .release { released = true; break }
         }
-        XCTAssertTrue(released, "Opening the thumb/index throws the charged orb")
-        XCTAssertLessThan(machine.lastCharge, 0.95)
+        XCTAssertTrue(released, "A pinched palm-size push toward the camera must release the orb")
+    }
+
+    func testSingleHandChargeSurvivesTrackingDropouts() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let pinched = singleHand(indexTip: 0.56, thumbTip: 0.51)
+        while machine.phase != .charge && time < 4 {
+            time += 0.02
+            machine.update(hands: pinched, at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .charge)
+        // Brief primary-hand loss (0.8s) is below the 2s single-hand grace.
+        for _ in 0..<40 { time += 0.02; machine.update(hands: [], at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .charge, "A tracking dropout must not end the effect immediately")
+        // Thumb landmark dropout while the real hand is still visible: charge continues.
+        let noThumb = singleHand(indexTip: 0.56, thumbTip: 0.51, thumbValid: false)
+        for _ in 0..<50 { time += 0.02; machine.update(hands: noThumb, at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .charge)
+        XCTAssertGreaterThan(machine.lastCharge, 0.65, "Charge should continue while the real hand is tracked")
     }
 
     func testSingleHandNeedsPrimaryIndexNotOnlyThumb() {
@@ -268,14 +294,14 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     /// One physical hand: index tip (8) = blue source, thumb tip (4) = red source.
-    private func singleHand(indexTip: Float, thumbTip: Float) -> [HandObservation] {
+    private func singleHand(indexTip: Float, thumbTip: Float, size: Float = 0.12, thumbValid: Bool = true) -> [HandObservation] {
         let center: Float = 0.5, y: Float = 0.48
-        let size: Float = 0.12
         var points = (0..<21).map { _ in TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: 1) }
         points[0] = TrackedPoint(x: Double(center - size / 2), y: Double(y), z: 0, confidence: 1)
         points[9] = TrackedPoint(x: Double(center + size / 2), y: Double(y), z: 0, confidence: 1)
         points[8] = TrackedPoint(x: Double(indexTip), y: Double(y), z: 0, confidence: 1)
-        points[4] = TrackedPoint(x: Double(thumbTip), y: Double(y + 0.015), z: 0, confidence: 0.9)
+        points[4] = TrackedPoint(x: Double(thumbTip), y: Double(y + 0.015), z: 0, confidence: thumbValid ? 0.9 : 0)
+        points[3] = TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: thumbValid ? 0.9 : 0)
         return [HandObservation(
             id: 0, handedness: "right", confidence: 1,
             palm: TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: 1),

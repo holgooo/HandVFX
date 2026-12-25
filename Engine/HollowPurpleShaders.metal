@@ -263,7 +263,7 @@ fragment float4 hp_scene_fragment(
     // Camera frames are already display-referred. Tone-map ONLY the added
     // energy, then add it back to the untouched camera pixels. This removes the
     // implicit global grading/filter that the old whole-frame tone map applied.
-    float3 exposed = float3(1.0) - exp(-max(energy, float3(0.0)) * 1.12);
+    float3 exposed = float3(1.0) - exp(-max(energy, float3(0.0)) * 0.92);
     float3 energyDisplay = pow(max(exposed, float3(0.0)), float3(1.0 / 2.2));
     return float4(saturate(cameraColor + energyDisplay), 1.0);
 }
@@ -337,8 +337,8 @@ static inline float3 hp_light_wrap(
     ) * 0.25;
     float lum = dot(env, float3(0.299, 0.587, 0.114));
     float specular = smoothstep(0.28, 0.92, lum);
-    float3 bounce = env * tint * (0.14 + 0.85 * specular * specular) * falloff;
-    float3 glow = tint * (0.085 + 0.12 * specular) * falloff;
+    float3 bounce = env * tint * (0.11 + 0.70 * specular * specular) * falloff;
+    float3 glow = tint * (0.065 + 0.09 * specular) * falloff;
     return bounce + glow;
 }
 
@@ -432,7 +432,7 @@ fragment float4 hp_composite_fragment(
     // frame for more than the specified decay).
     float flash = saturate(u.feedback.x);
     float3 flashColor = mix(float3(1.0), float3(0.88, 0.46, 1.0), (phase > 2.5 && phase < 3.5) ? 0.68 : 0.28);
-    color = mix(color, flashColor, flash * 0.94);
+    color = mix(color, flashColor, flash * 0.86);
 
     return float4(saturate(color), 1.0);
 }

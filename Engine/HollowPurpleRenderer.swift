@@ -295,7 +295,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         let energyPhase = state.phase != .idle
         let impactFade = max(0, 1 - state.impactAge / 0.38)
         u.post = SIMD4<Float>(
-            glow * (energyPhase ? 1.15 : 0),
+            glow * (energyPhase ? 0.82 : 0),
             state.phase == .flight ? 0.55 + 0.35 * state.flightProgress
                 : (state.phase == .impact ? 0.42 * impactFade : 0),
             state.phase == .charge ? 0.22 * state.charge : (state.phase == .flight ? 0.26 : 0),
