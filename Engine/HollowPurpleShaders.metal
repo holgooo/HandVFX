@@ -168,10 +168,11 @@ fragment float4 hp_scene_fragment(
         float2 d = p - c;
         float r = max(0.0001, length(d));
         float angle = atan2(d.y, d.x);
-        float armBlue = pow(max(0.0, sin(angle * 3.0 - r * 21.0 - time * 8.5)), 9.0);
-        float armRed = pow(max(0.0, sin(angle * 3.0 + 1.9 + r * 19.0 + time * 7.3)), 10.0);
-        float feed = exp(-r * 9.0) * smoothstep(0.0, 0.035, r) * saturate(u.gather.y * 2.4);
-        energy += (blueLinear * armBlue + redLinear * armRed) * feed * 1.45;
+        float armBlue = pow(max(0.0, sin(angle * 2.0 - r * 9.0 - time * 5.5)), 6.0);
+        float armRed = pow(max(0.0, sin(angle * 2.0 + 2.2 + r * 7.0 + time * 4.7)), 7.0);
+        float feed = exp(-r * 7.0) * smoothstep(0.0, 0.035, r)
+            * smoothstep(0.34, 0.06, r) * saturate(u.gather.y * 2.4);
+        energy += (blueLinear * armBlue + redLinear * armRed) * feed * 1.2;
     }
 
     // FLIGHT: speed lines trailing behind the orb along the palm velocity.
