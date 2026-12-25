@@ -174,14 +174,14 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             lastHandRequestTimestamp = now
             let pixelBuffer = frame.capturedImage
             let timestamp = now
+            let viewSize = arView.bounds.size
             handQueue.async { [weak self] in
                 let observation = Self.detectHand(in: pixelBuffer)
-                let size = DispatchQueue.main.sync { [weak self] in self?.arView.bounds.size ?? .zero }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.handBusy = false
                     if let observation {
-                        self.accept(observation, timestamp: timestamp, viewSize: size)
+                        self.accept(observation, timestamp: timestamp, viewSize: viewSize)
                     }
                     // A missed Vision pass keeps the last sample until it expires
                     // after 0.30s; this prevents one-frame hand flicker.
@@ -252,14 +252,16 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     }
 
     private func raycastSurface(at viewPoint: CGPoint) -> (point: SIMD3<Float>, distance: Float)? {
-        let results = arView.raycast(
-            from: viewPoint, allowing: .existingPlaneGeometry, alignment: .horizontal
-        )
-        guard let hit = results.first else { return nil }
-        let t = hit.worldTransform.columns.3
-        let point = SIMD3<Float>(t.x, t.y, t.z)
-        let camera = arView.cameraTransform.translation
-        return (point, simd_distance(camera, point))
+        MainActor.assumeIsolated {
+            let results = self.arView.raycast(
+                from: viewPoint, allowing: .existingPlaneGeometry, alignment: .horizontal
+            )
+            guard let hit = results.first else { return nil }
+            let t = hit.worldTransform.columns.3
+            let point = SIMD3<Float>(t.x, t.y, t.z)
+            let camera = self.arView.cameraTransform.translation
+            return (point, simd_distance(camera, point))
+        }
     }
 
     // MARK: - Actions
