@@ -13,11 +13,18 @@ permissions:
 
 jobs:
   archive-and-upload:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select newest installed Xcode
+        run: |
+          set -euo pipefail
+          latest="$(ls -d /Applications/Xcode*.app | sed -E 's/.*Xcode_([0-9.]+)\.app/\1 &/' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2-)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          echo "Selected $latest"
 
       - name: Show Apple toolchain
         run: |
