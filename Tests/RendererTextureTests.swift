@@ -149,6 +149,26 @@ final class RendererTextureTests: XCTestCase {
         writeSnapshot(impactOutput, named: "hollow-impact.png")
     }
 
+    func testNativeHollowIdleLeavesCameraPixelsUnfiltered() throws {
+        guard let renderer = Renderer() else {
+            throw XCTSkip("No Metal device is available in this test environment")
+        }
+        try renderer.loadHollowPurpleNative()
+        let width = 80, height = 160
+        let camera = try makeSolidPixelBuffer(width: width, height: height, b: 48, g: 110, r: 180)
+        let state = HollowPurpleStateMachine().update(hands: [], at: 0, aspect: 0.5)
+        let output = try XCTUnwrap(
+            renderer.renderHollowPurple(camera: camera, width: width, height: height, state: state)
+        )
+        CVPixelBufferLockBaseAddress(output, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(output, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(output)).assumingMemoryBound(to: UInt8.self)
+        let offset = (height / 2) * CVPixelBufferGetBytesPerRow(output) + (width / 2) * 4
+        XCTAssertEqual(Int(base[offset]), 48, accuracy: 4, "Blue channel must pass through without global grading")
+        XCTAssertEqual(Int(base[offset + 1]), 110, accuracy: 4, "Green channel must pass through without global grading")
+        XCTAssertEqual(Int(base[offset + 2]), 180, accuracy: 4, "Red channel must pass through without global grading")
+    }
+
     private func writeSnapshot(_ buffer: CVPixelBuffer, named name: String) {
         guard let directory = ProcessInfo.processInfo.environment["HANDVFX_SNAPSHOT_DIR"], !directory.isEmpty else { return }
         let url = URL(fileURLWithPath: directory, isDirectory: true)
@@ -160,6 +180,10 @@ final class RendererTextureTests: XCTestCase {
     }
 
     private func makeBlackPixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {
+        try makeSolidPixelBuffer(width: width, height: height, b: 0, g: 0, r: 0)
+    }
+
+    private func makeSolidPixelBuffer(width: Int, height: Int, b: UInt8, g: UInt8, r: UInt8) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         let status = CVPixelBufferCreate(
             kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
@@ -170,7 +194,17 @@ final class RendererTextureTests: XCTestCase {
         }
         CVPixelBufferLockBaseAddress(buffer, [])
         if let base = CVPixelBufferGetBaseAddress(buffer) {
-            memset(base, 0, CVPixelBufferGetDataSize(buffer))
+            let bytes = base.assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let offset = y * stride + x * 4
+                    bytes[offset] = b
+                    bytes[offset + 1] = g
+                    bytes[offset + 2] = r
+                    bytes[offset + 3] = 255
+                }
+            }
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
         return buffer
