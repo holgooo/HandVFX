@@ -71,6 +71,16 @@ struct CameraHomeView: View {
                 }
             }
             Spacer()
+            topButton(icon: "tree.fill", label: "AR 圣诞树") {
+                guard let repository = model.modelRepository, let asset = repository.defaultAsset,
+                      FileManager.default.fileExists(atPath: repository.modelURL(for: asset).path) else {
+                    model.showToast("请先在 设置 → 3D 模型 导入并设置默认模型")
+                    return
+                }
+                if model.suspendCameraForExclusiveFeature() {
+                    model.isChristmasARPresented = true
+                }
+            }
             topButton(icon: "rectangle.grid.2x2.fill", label: "特效库") { model.isLibraryPresented = true }
             topButton(icon: "arrow.triangle.2.circlepath.camera.fill", label: "切换前后置") { model.switchCamera() }
             topButton(icon: "slider.horizontal.3", label: "设置") { model.isSettingsPresented = true }

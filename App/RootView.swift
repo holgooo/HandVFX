@@ -50,6 +50,27 @@ struct RootView: View {
                     .overlay(Text("本地 3D 模型库不可用").foregroundStyle(.white))
             }
         }
+        .fullScreenCover(isPresented: $model.isChristmasARPresented, onDismiss: {
+            model.resumeCameraAfterExclusiveFeature()
+        }) {
+            if let repository = model.modelRepository, let asset = repository.defaultAsset,
+               FileManager.default.fileExists(atPath: repository.modelURL(for: asset).path) {
+                ChristmasARContainerView(modelURL: repository.modelURL(for: asset), modelName: asset.name)
+                    .environmentObject(model)
+            } else {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        Image(systemName: "tree.fill").font(.system(size: 44)).foregroundStyle(.green)
+                        Text("还没有可用的默认 3D 模型").foregroundStyle(.white).font(.headline)
+                        Text("请先在 设置 → 3D 模型 导入 USDZ 并设为默认。")
+                            .foregroundStyle(.white.opacity(0.72)).font(.footnote)
+                        Button("关闭") { model.isChristmasARPresented = false }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
         .alert(item: $model.alert) { item in
             alert(for: item)
         }

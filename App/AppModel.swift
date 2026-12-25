@@ -64,6 +64,7 @@ final class AppModel: ObservableObject {
     @Published var isParamSheetPresented = false
     @Published var pendingRecordingURL: URL?
     @Published var isModelLibraryPresented = false
+    @Published var isChristmasARPresented = false
     @Published var hollowDebugOverlay = false
     @Published var hollowDebugTick = 0
     var hollowLastFrameMs: Double = 0

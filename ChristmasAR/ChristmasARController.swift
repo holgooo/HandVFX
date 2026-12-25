@@ -1,0 +1,371 @@
+import Foundation
+import SwiftUI
+@preconcurrency import ARKit
+@preconcurrency import RealityKit
+@preconcurrency import Vision
+import CoreVideo
+import simd
+
+/// Owns the ARView, ARSession, RealityKit scene and the hand-driven placement.
+/// M3 MVP: model follows a Vision palm point, places only on a detected
+/// horizontal plane, grows with ease-out-back, and resets after the 3s lock.
+final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate {
+    let arView: ARView
+    let modelName: String
+    let modelURL: URL
+
+    @Published private(set) var phase: ChristmasARPhase = .idle
+    @Published private(set) var hint = "正在准备 AR 环境…"
+    @Published private(set) var isModelReady = false
+    @Published private(set) var canReset = false
+    @Published private(set) var errorText: String?
+    @Published private(set) var growDisplayProgress: Double = 0
+    @Published private(set) var handVisible = false
+    @Published private(set) var planeVisible = false
+
+    private let state = ChristmasARStateMachine()
+    private var miniAnchor: AnchorEntity?
+    private var miniRoot: Entity?
+    private var miniTemplate: Entity?
+    private var finalTemplate: Entity?
+    private var placedAnchor: ARAnchor?
+    private var placedAnchorEntity: AnchorEntity?
+    private var treeRoot: Entity?
+
+    private var latestFrame: ARFrame?
+    private var latestHand: HandInfo?
+    private var handBusy = false
+    private var lastHandRequestTimestamp: TimeInterval = 0
+    private let handQueue = DispatchQueue(label: "com.handvfx.christmasAR.hand", qos: .userInitiated)
+    private var didStart = false
+    private var lastProcessedTimestamp: TimeInterval?
+
+    private struct HandInfo {
+        var viewPoint: CGPoint
+        var openness: Float
+        var confidence: Float
+        var timestamp: TimeInterval
+    }
+
+    init(modelURL: URL, modelName: String) {
+        self.modelURL = modelURL
+        self.modelName = modelName
+        self.arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        super.init()
+        configureSession()
+    }
+
+    private func configureSession() {
+        arView.session.delegate = self
+        arView.environment.sceneUnderstanding.options.insert(.occlusion)
+        arView.environment.sceneUnderstanding.options.insert(.collision)
+        arView.backgroundColor = .black
+
+        let configuration = ARWorldTrackingConfiguration()
+        configuration.planeDetection = [.horizontal]
+        configuration.environmentTexturing = .automatic
+        configuration.isLightEstimationEnabled = true
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+            configuration.sceneReconstruction = .meshWithClassification
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) {
+            configuration.frameSemantics.insert(.personSegmentationWithDepth)
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            configuration.frameSemantics.insert(.sceneDepth)
+        }
+        arView.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    func start() {
+        guard !didStart else { return }
+        didStart = true
+        loadModels()
+    }
+
+    func stop() {
+        arView.session.pause()
+    }
+
+    // MARK: - Model loading
+
+    private func loadModels() {
+        do {
+            let mini = try Entity.load(contentsOf: modelURL)
+            let final = try Entity.load(contentsOf: modelURL)
+            let miniNatural = max(mini.visualBounds(relativeTo: nil).extents.y, 0.001)
+            let finalNatural = max(final.visualBounds(relativeTo: nil).extents.y, 0.001)
+            let miniUnit = makeUnitEntity(from: mini, naturalHeight: miniNatural)
+            miniUnit.scale = SIMD3<Float>(repeating: ChristmasARStateMachine.miniHeightMeters)
+            miniTemplate = miniUnit
+            finalTemplate = makeUnitEntity(from: final, naturalHeight: finalNatural)
+
+            let anchor = AnchorEntity(world: .zero)
+            let root = miniUnit.clone(recursive: true)
+            anchor.addChild(root)
+            anchor.isEnabled = false
+            miniAnchor = anchor
+            miniRoot = root
+            arView.scene.addAnchor(anchor)
+            isModelReady = true
+            hint = "举起一只手，掌心朝上托住小树（约 0.3 秒稳定）"
+        } catch {
+            errorText = "无法加载默认模型：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            hint = "请先在 设置 → 3D 模型 导入可用的 USDZ 模型"
+        }
+    }
+
+    /// Returns a unit-height (1m) root whose origin is the bottom centre of the
+    /// model, so scaling the root grows it from the ground.
+    private func makeUnitEntity(from model: Entity, naturalHeight: Float) -> Entity {
+        let root = Entity()
+        let bounds = model.visualBounds(relativeTo: nil)
+        let invHeight = 1.0 / max(naturalHeight, 0.001)
+        let center = bounds.center
+        model.scale = SIMD3<Float>(repeating: invHeight)
+        model.position = SIMD3<Float>(
+            -center.x * invHeight,
+            -bounds.min.y * invHeight,
+            -center.z * invHeight
+        )
+        root.addChild(model)
+        return root
+    }
+
+    // MARK: - Per-frame processing
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        latestFrame = frame
+        let now = frame.timestamp
+
+        if isModelReady {
+            let handValid = latestHand.map { now - $0.timestamp < 0.30 } ?? false
+            if !handValid { latestHand = nil }
+            var handWorld: SIMD3<Float>?
+            var handScreen: SIMD2<Float>?
+            var handOpen = false
+            var handConfidence: Float = 0
+            var surfacePoint: SIMD3<Float>?
+            var surfaceDistance: Float?
+            if handValid, let hand = latestHand {
+                handWorld = unproject(viewPoint: hand.viewPoint, frame: frame, depth: 0.45)
+                handScreen = SIMD2<Float>(Float(hand.viewPoint.x), Float(hand.viewPoint.y))
+                handOpen = hand.openness > 1.45
+                handConfidence = hand.confidence
+                if let hit = raycastSurface(at: hand.viewPoint) {
+                    surfacePoint = hit.point
+                    surfaceDistance = hit.distance
+                }
+            }
+            let input = ChristmasARInput(
+                now: now, handWorld: handWorld, handScreen: handScreen,
+                handIsOpen: handOpen, handConfidence: handConfidence,
+                surfacePoint: surfacePoint, surfaceDistance: surfaceDistance
+            )
+            let action = state.update(input)
+            handle(action, handWorld: handWorld)
+            updateTreeTransform()
+            publishState(handVisible: handValid, planeVisible: surfacePoint != nil)
+        }
+
+        // Vision runs at ~30Hz on a background queue, at most one request in flight.
+        if now - lastHandRequestTimestamp >= 1.0 / 30.0, !handBusy {
+            handBusy = true
+            lastHandRequestTimestamp = now
+            let pixelBuffer = frame.capturedImage
+            let timestamp = now
+            handQueue.async { [weak self] in
+                let observation = Self.detectHand(in: pixelBuffer)
+                let size = DispatchQueue.main.sync { [weak self] in self?.arView.bounds.size ?? .zero }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.handBusy = false
+                    if let observation {
+                        self.accept(observation, timestamp: timestamp, viewSize: size)
+                    }
+                    // A missed Vision pass keeps the last sample until it expires
+                    // after 0.30s; this prevents one-frame hand flicker.
+                }
+            }
+        }
+    }
+
+    private static func detectHand(in pixelBuffer: CVPixelBuffer) -> VNHumanHandPoseObservation? {
+        let request = VNDetectHumanHandPoseRequest()
+        request.maximumHandCount = 1
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .right, options: [:])
+        do {
+            try handler.perform([request])
+            return request.results?.first
+        } catch {
+            return nil
+        }
+    }
+
+    private func accept(_ observation: VNHumanHandPoseObservation, timestamp: TimeInterval, viewSize: CGSize) {
+        guard let recognized = try? observation.recognizedPoints(.all) else { return }
+        let palmNames: [VNHumanHandPoseObservation.JointName] = [.wrist, .indexMCP, .middleMCP, .ringMCP, .littleMCP]
+        let tipNames: [VNHumanHandPoseObservation.JointName] = [.thumbTip, .indexTip, .middleTip, .ringTip, .littleTip]
+        var palmX = 0.0, palmY = 0.0, palmWeight = 0.0
+        for name in palmNames {
+            guard let p = recognized[name], p.confidence > 0.15 else { continue }
+            palmX += Double(p.location.x) * Double(p.confidence)
+            palmY += Double(p.location.y) * Double(p.confidence)
+            palmWeight += Double(p.confidence)
+        }
+        guard palmWeight > 0 else { return }
+        palmX /= palmWeight
+        palmY /= palmWeight
+        guard let wrist = recognized[.wrist], let middleMCP = recognized[.middleMCP],
+              wrist.confidence > 0.15, middleMCP.confidence > 0.15 else { return }
+        let palmSize = max(0.02, hypot(Double(wrist.location.x - middleMCP.location.x),
+                                       Double(wrist.location.y - middleMCP.location.y)))
+        var tipDistance = 0.0, tipCount = 0.0
+        for name in tipNames {
+            guard let p = recognized[name], p.confidence > 0.15 else { continue }
+            tipDistance += hypot(Double(p.location.x) - palmX, Double(p.location.y) - palmY)
+            tipCount += 1
+        }
+        guard tipCount >= 3 else { return }
+        let openness = Float((tipDistance / tipCount) / palmSize)
+        let viewPoint = CGPoint(
+            x: CGFloat(palmX) * viewSize.width,
+            y: CGFloat(1.0 - palmY) * viewSize.height
+        )
+        latestHand = HandInfo(
+            viewPoint: viewPoint, openness: openness,
+            confidence: Float(observation.confidence), timestamp: timestamp
+        )
+    }
+
+    private func unproject(viewPoint: CGPoint, frame: ARFrame, depth: Float) -> SIMD3<Float> {
+        var plane = matrix_identity_float4x4
+        plane.columns.3 = SIMD4<Float>(0, 0, -depth, 1)
+        let worldPlane = simd_mul(frame.camera.transform, plane)
+        let world = frame.camera.unprojectPoint(
+            viewPoint, toPlane: worldPlane, orientation: .portrait, viewportSize: arView.bounds.size
+        )
+        return SIMD3<Float>(world.x, world.y, world.z)
+    }
+
+    private func raycastSurface(at viewPoint: CGPoint) -> (point: SIMD3<Float>, distance: Float)? {
+        let results = arView.raycast(
+            from: viewPoint, allowing: .existingPlaneGeometry, alignment: .horizontal
+        )
+        guard let hit = results.first else { return nil }
+        let t = hit.worldTransform.columns.3
+        let point = SIMD3<Float>(t.x, t.y, t.z)
+        let camera = arView.cameraTransform.translation
+        return (point, simd_distance(camera, point))
+    }
+
+    // MARK: - Actions
+
+    private func handle(_ action: ChristmasARAction, handWorld: SIMD3<Float>?) {
+        switch action {
+        case .none:
+            break
+        case .spawnMini(let world), .updateMini(let world):
+            guard let miniAnchor else { return }
+            miniAnchor.isEnabled = true
+            miniAnchor.position = world + SIMD3<Float>(0, 0.035, 0)
+        case .cancelMini:
+            miniAnchor?.isEnabled = false
+        case .placeTree(let point):
+            miniAnchor?.isEnabled = false
+            placeTree(at: point)
+        case .beginGrow:
+            if treeRoot == nil, let point = state.placedPoint { placeTree(at: point) }
+            updateTreeTransform()
+        case .finishGrow:
+            updateTreeTransform()
+        case .resetTree:
+            removePlacedTree()
+        }
+    }
+
+    private func placeTree(at point: SIMD3<Float>) {
+        guard let template = finalTemplate else { return }
+        removePlacedTree()
+        var transform = matrix_identity_float4x4
+        transform.columns.3 = SIMD4<Float>(point.x, point.y, point.z, 1)
+        let anchor = ARAnchor(name: "HandVFX.ChristmasTree", transform: transform)
+        arView.session.add(anchor: anchor)
+        let anchorEntity = AnchorEntity(anchor: anchor)
+        let root = template.clone(recursive: true)
+        root.scale = SIMD3<Float>(repeating: ChristmasARStateMachine.miniHeightMeters)
+        if #available(iOS 18.0, *) {
+            root.components.set(GroundingShadowComponent(castsShadow: true, receivesShadow: true))
+        }
+        anchorEntity.addChild(root)
+        arView.scene.addAnchor(anchorEntity)
+        placedAnchor = anchor
+        placedAnchorEntity = anchorEntity
+        treeRoot = root
+    }
+
+    private func removePlacedTree() {
+        if let entity = placedAnchorEntity { arView.scene.removeAnchor(entity) }
+        if let anchor = placedAnchor { arView.session.remove(anchor: anchor) }
+        treeRoot?.removeFromParent()
+        placedAnchorEntity = nil
+        placedAnchor = nil
+        treeRoot = nil
+    }
+
+    private func updateTreeTransform() {
+        guard let treeRoot else { return }
+        let linear = state.growProgress
+        let eased = Self.easeOutBack(linear)
+        let height = ChristmasARStateMachine.miniHeightMeters
+            + (ChristmasARStateMachine.finalHeightMeters - ChristmasARStateMachine.miniHeightMeters) * Float(eased)
+        treeRoot.scale = SIMD3<Float>(repeating: max(0.02, height))
+        growDisplayProgress = eased
+    }
+
+    private static func easeOutBack(_ t: Double) -> Double {
+        let c1 = 1.70158
+        let c3 = c1 + 1
+        let x = min(1, max(0, t)) - 1
+        return 1 + c3 * x * x * x + c1 * x * x
+    }
+
+    func resetTapped() {
+        let now = latestFrame?.timestamp ?? ProcessInfo.processInfo.systemUptime
+        let action = state.requestReset(now: now)
+        guard action == .resetTree else { return }
+        removePlacedTree()
+        updateTreeTransform()
+        publishState(handVisible: false, planeVisible: false)
+    }
+
+    private func publishState(handVisible: Bool, planeVisible: Bool) {
+        self.phase = state.phase
+        self.handVisible = handVisible
+        self.planeVisible = planeVisible
+        let now = latestFrame?.timestamp ?? ProcessInfo.processInfo.systemUptime
+        self.canReset = state.phase == .done && (state.resetEnabledAt.map { now >= $0 } ?? false)
+        if let hint = state.lastHint {
+            self.hint = hint
+        } else {
+            switch state.phase {
+            case .idle:
+                hint = isModelReady ? "举起一只手，掌心朝上托住小树（约 0.3 秒稳定）" : "正在加载模型…"
+            case .hold:
+                hint = state.canPlace
+                    ? (planeVisible ? "保持稳定后张开手掌，把小树放到地面上" : "继续缓慢移动手机扫描地面，再张开手掌")
+                    : "保持手掌稳定 \(Int(ChristmasARStateMachine.holdStableSeconds * 1000))ms，让小树浮现…"
+            case .place, .grow:
+                hint = "小树正在长大…"
+            case .done:
+                hint = canReset ? "小树已固定在世界中，可绕行 360° 查看" : "继续绕行查看，3 秒后可重新摆放"
+            }
+        }
+    }
+
+    // MARK: - ARSessionDelegate error handling
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        errorText = "AR 会话失败：\(error.localizedDescription)"
+    }
+}
