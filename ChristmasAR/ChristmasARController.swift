@@ -243,7 +243,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         plane.columns.3 = SIMD4<Float>(0, 0, -depth, 1)
         let worldPlane = simd_mul(frame.camera.transform, plane)
         let world = frame.camera.unprojectPoint(
-            viewPoint, toPlane: worldPlane, orientation: .portrait, viewportSize: arView.bounds.size
+            viewPoint, ontoPlane: worldPlane, orientation: .portrait, viewportSize: arView.bounds.size
         )
         return SIMD3<Float>(world.x, world.y, world.z)
     }

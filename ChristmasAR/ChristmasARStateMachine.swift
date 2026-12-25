@@ -145,7 +145,7 @@ final class ChristmasARStateMachine {
 
     @discardableResult
     func requestReset(now: TimeInterval) -> ChristmasARAction {
-        guard phase == .done, let resetEnabledAt, now >= resetEnabledAt else { return .none }
+        guard phase == .done, let readyAt = resetEnabledAt, now >= readyAt else { return .none }
         phase = .idle
         holdElapsed = 0
         growElapsed = 0
