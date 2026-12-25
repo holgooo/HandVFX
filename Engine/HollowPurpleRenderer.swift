@@ -277,11 +277,11 @@ final class HollowPurpleRenderer: @unchecked Sendable {
             u.purple = SIMD4<Float>(state.flightCenter.x, state.flightCenter.y, state.flightRadius, 1)
         case .impact:
             let growth = min(1, max(0, state.impactAge / 0.10))
-            let life = max(0, 1 - state.impactAge / 0.44)
-            let radiusW = (0.13 + 0.23 * growth) * (0.72 + 0.28 * state.impactStrength)
+            let life = max(0, 1 - state.impactAge / 0.32)
+            let radiusW = (0.085 + 0.115 * growth) * (0.82 + 0.18 * state.impactStrength)
             u.purple = SIMD4<Float>(
                 state.flightCenter.x, state.flightCenter.y, radiusW,
-                life > 0 ? state.impactStrength * (0.52 + 0.48 * life) : 0
+                life > 0 ? state.impactStrength * (0.58 + 0.42 * life) : 0
             )
         case .cooldown:
             u.purple = SIMD4<Float>(state.flightCenter.x, state.flightCenter.y, state.flightRadius, 0)

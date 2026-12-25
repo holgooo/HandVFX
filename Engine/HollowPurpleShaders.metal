@@ -228,6 +228,15 @@ fragment float4 hp_scene_fragment(
         float cloud = smoothstep(0.06, 0.5, dist) * exp(-dist * 2.0) * (0.25 + 0.75 * cloudNoise);
         cloud *= exp(-impactAge * 2.2) * saturate(u.gather.w);
         energy += mix(purpleLinear, float3(0.45, 0.08, 1.0), 0.36) * cloud * 0.95;
+        // Rotating, ragged flame lobes break the circular blast silhouette.
+        float plumeAngle = atan2(d.y, d.x);
+        float plumeNoise = hp_fbm(float2(plumeAngle * 2.1 + time * 0.45, dist * 6.0 - impactAge * 5.5));
+        float lobes = pow(max(0.0, sin(plumeAngle * 5.0 + plumeNoise * 6.5 - time * 1.2)), 3.0);
+        float envelopeRadius = 0.10 + 0.56 * smoothstep(0.0, 0.22, impactAge);
+        float envelope = smoothstep(envelopeRadius, envelopeRadius * 0.18, dist)
+            * exp(-impactAge * 1.9) * (0.25 + 0.75 * plumeNoise);
+        energy += mix(purpleLinear, float3(0.55, 0.10, 1.0), 0.28)
+            * envelope * (0.55 + 0.9 * lobes) * 1.05 * saturate(u.gather.w);
         // The fast collision front tears outward past the slower shock rings.
         float frontRadius = 0.045 + 1.42 * impactAge;
         float shock = exp(-pow((dist - frontRadius) / 0.055, 2.0)) * exp(-impactAge * 1.85);
