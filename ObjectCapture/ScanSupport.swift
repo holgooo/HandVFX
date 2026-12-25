@@ -5,6 +5,7 @@ import RealityKit
 #endif
 
 enum ScanSupport {
+    @MainActor
     static var isSupported: Bool {
         #if targetEnvironment(simulator)
         return false
