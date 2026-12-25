@@ -23,6 +23,8 @@
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
 
+> 2026-12-25 **3D 模型库 M1 已交付（build 16）**：新增 SwiftData `ModelAsset`、磁盘包 `Models/<uuid>/model.usdz + thumb.png + manifest.json`、模型仓库对账、USDZ 直接入库、OBJ/STL 用 iOS18 `MDLUtility.convert(toUSDZ:writeTo:)` 转 USDZ、200MB/300k 三角面校验、名称去重、Quick Look 缩略图、重命名/复制/删除/设为默认/真实高度标定，以及“设置→3D模型”网格页和 Files/AirDrop `onOpenURL` 路由。CI run #69 通过 **36 项测试**（包含 4 项 ModelRepositoryTests）；`TestFlight upload` run #16 发布 **1.0 (16)**（`VALID`、`IN_BETA_TESTING`）加入内部组。归档时 GitHub 临时 Runner 的开发证书私钥不在 keychain，需通过 App Store Connect API 清理旧的自动生成 Apple Development 证书（本轮清到 0 张）后重试成功。**尚未实现**：GLB/glTF 转换（需要第三方解析器/后续接入）、自动网格减面与 LOD 生成（当前超 300k 直接提示拒绝）、OBJ 外部 MTL/贴图多文件导入、Object Capture 扫描（M2）、AR 圣诞树玩法（M3）和 M4 音频/触觉/性能降级。M1 的 UI 与真实 USDZ/OBJ 测试走真机/模拟器验证；扫描/AR/真机性能尚未验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
