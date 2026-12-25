@@ -52,7 +52,7 @@ jobs:
           TEST_RUNNER_HANDVFX_SNAPSHOT_DIR: ${{ github.workspace }}/hollow-snapshots
         run: |
           set -o pipefail
-          UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          UDID="$(xcodebuild -project HandVFX.xcodeproj -scheme HandVFX -showdestinations 2>/dev/null | sed -n 's/.*platform:iOS Simulator.*id:\([^,}]*\).*name:iPhone.*/\1/p' | head -1 | tr -d ' ')"
           echo "Selected simulator UDID: ${UDID}"
           test -n "${UDID}"
           xcodebuild \
