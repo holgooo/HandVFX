@@ -6,7 +6,7 @@
 
 > **验证状态（请先读）**  
 > 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #17（commit `6eca059`）在 GitHub 托管的 `macos-latest` 上完成两个任务：**iOS 模拟器 Debug 构建 + `xcodebuild test`：Executed 19 tests, with 0 failures**；以及 **iPhone SDK（generic iOS device）Release 无签名编译成功**（`** BUILD SUCCEEDED **`）。这不是签名安装或真机运行；真机仍待验收。运行页：https://github.com/holgooo/HandVFX/actions/runs/51582673179 。  
-> 2026-12-25：已登记 Bundle ID `com.88boy.handvfx`（Team `PA6PH9HVG5`，App Store Connect App ID `6851978826`，App 名 `HandVFX`，SKU `handvfx-ios-001`）。run #20 在改 Bundle ID 后仍通过模拟器构建、19 项测试及 Release device SDK 编译。`TestFlight upload` run #1 的 archive **成功**并自动生成开发签名，但 exportArchive 因 API Key 为 App Manager 角色无法使用云端分发的 Distribution 证书而失败（`Cloud signing permission error` / `No profiles`）；需换用 Admin 角色的 App Store Connect API Key 后重试，真机尚未安装。
+> 2026-12-25：已登记 Bundle ID `com.88boy.handvfx`（Team `PA6PH9HVG5`，App Store Connect App ID `6851978826`，App 名 `HandVFX`，SKU `handvfx-ios-001`）。run #20 在改 Bundle ID 后仍通过模拟器构建、19 项测试及 Release device SDK 编译。换用 Admin 角色的 App Store Connect API Key 后，`TestFlight upload` run #2 **archive、export、upload 全成功**（`** EXPORT SUCCEEDED **` / `Upload succeeded`），上传 build `1.0 (1)`；App Store Connect 处理状态 `VALID`，内部测试状态 `IN_BETA_TESTING`，已加入内部组 `HandVFX Internal` 并邀请 `344907663@qq.com`（`autoNotifyEnabled = true`）。**真机尚未安装验收**：需要用户在 iPhone 上通过 TestFlight 接受邀请并安装。
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -60,12 +60,13 @@
 2. 明确不把“强制抢占任意 JavaScript”作为验收项；残余风险是递归、超大数组回调或慢内建可能超过 4ms，旧后台线程可能继续占用 CPU 直至自行返回。
 3. 因此 R-01 已按**产品决定与风险接受**关闭；这不是对“4ms 任意 JS 硬抢占”的技术证明。真机仍需超时样本回归并记录表现，发布说明不得宣称硬中止。
 
-### TestFlight 发布（配置进行中）
+### TestFlight 发布（已验证上传，真机安装待用户）
 
 - 仓库 `.github/workflows/testflight.yml` 可手动触发 `workflow_dispatch`：生成 `AuthKey` 到 CI 临时目录、用 `xcodebuild archive -allowProvisioningUpdates` 归档，再以 `destination=upload` 导出并上传。
 - 所需 GitHub Actions secrets：`ASC_KEY_ID`、`ASC_ISSUER_ID`、`APPLE_TEAM_ID`、`ASC_KEY_P8_BASE64`（`.p8` 的 Base64）。私钥只保存在私有仓库 secrets，不在源码或交付 zip 中。
-- **权限要求**：Xcode 云端管理的分发证书需要 **Admin** 角色 API Key。当前 App Manager Key 的归档成功但导出失败，不能上传 TestFlight；换 Admin Key 后同步更新 secrets 再触发 workflow。
+- **权限要求**：Xcode 云端管理的分发证书需要 **Admin** 角色 API Key；App Manager Key 的归档成功但导出会报 `Cloud signing permission error`。Admin Key 已替换并使用。
 - 2026-12-25 已通过 App Store Connect 网页登记 App 记录：App 名 `HandVFX`，Bundle ID `com.88boy.handvfx`，SKU `handvfx-ios-001`；登记时的主要语言显示为 `zh-Hans`。Build 号默认取 workflow run number，上传后在 App Store Connect 等待构建处理，并加入内部 TestFlight 测试组。
+- 已上传 build `1.0 (1)`，状态 `VALID`、`IN_BETA_TESTING`；内部组 `HandVFX Internal` 已包含该 build，测试者 `344907663@qq.com` 已邀请。`Info.plist` 的版本字段已改为 `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)`，下次上传会使用新的 build number，避免重复版本号。
 
 ### 前提
 
