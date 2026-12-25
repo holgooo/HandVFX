@@ -129,6 +129,20 @@ final class RendererTextureTests: XCTestCase {
         impact.impactStrength = 1
         impact.flash = 0.30
         impact.shakePixels = 14
+        let palette = [HollowPurpleConfig.hotWhite, HollowPurpleConfig.purple, HollowPurpleConfig.blueTint]
+        impact.particles = (0..<220).map { index in
+            let f = Float(index)
+            let angle = f * 2.399963 + 0.4
+            let speed = 0.25 + 0.85 * (0.5 + 0.5 * sin(f * 1.73))
+            let age: Float = 0.12
+            let color = palette[index % palette.count]
+            return HollowParticle(
+                x: 0.55 + cos(angle) * speed * age, y: 0.43 + sin(angle) * speed * age * 0.5,
+                vx: cos(angle) * speed, vy: sin(angle) * speed, age: age, life: 0.7 + 0.35 * (0.5 + sin(f)), 
+                size: (0.005 + 0.006 * (0.5 + 0.5 * sin(f * 2.1))) * 0.5,
+                start: color, end: SIMD4<Float>(color.x, color.y, color.z, 0), gravity: 0.203, drag: 0.93
+            )
+        }
         let impactOutput = try XCTUnwrap(
             renderer.renderHollowPurple(camera: camera, width: width, height: height, state: impact)
         )

@@ -163,6 +163,7 @@ final class HollowPurpleStateMachine {
     private var releaseCharge: Float = 0
     private var flightOrigin = SIMD2<Float>(0.5, 0.5)
     private var flightDirection = SIMD2<Float>(0, -1)
+    private var impactCenter = SIMD2<Float>(0.5, 0.5)
     private var resolvedAspect: Float = 9.0 / 16.0
     private var shake: Float = 0
     private var flash: Float = 0
@@ -216,6 +217,7 @@ final class HollowPurpleStateMachine {
         convergenceProgress = 0
         chargeStartTipDistance = 0
         lastOrbMid = SIMD2<Float>(0.5, 0.5)
+        impactCenter = SIMD2<Float>(0.5, 0.5)
         gatherElapsed = 0
         chargeElapsed = 0
         releaseCharge = 0
@@ -418,8 +420,10 @@ final class HollowPurpleStateMachine {
                 phaseStartedAt = now
             }
         case .flight:
-            if now - releaseStartedAt - HollowPurpleConfig.releaseDuration >= HollowPurpleConfig.flightDuration {
-                beginImpact(at: now)
+            let center = flightCenter(at: now)
+            let boundaryHit = center.x < 0.05 || center.x > 0.95 || center.y < 0.05 || center.y > 0.95
+            if now - releaseStartedAt - HollowPurpleConfig.releaseDuration >= HollowPurpleConfig.flightDuration || boundaryHit {
+                beginImpact(at: now, center: center)
             }
         case .impact:
             if now - impactStartedAt >= HollowPurpleConfig.impactDuration {
@@ -558,7 +562,7 @@ final class HollowPurpleStateMachine {
         spawnBurst(origin: mid, count: 200, speedLow: 0.25, speedHigh: 1.3, lifeLow: 0.25, lifeHigh: 0.75, sizeLow: 0.003, sizeHigh: 0.012, palette: [HollowPurpleConfig.hotWhite, HollowPurpleConfig.purple, HollowPurpleConfig.blueTint], gravity: 0, drag: 0.93)
     }
 
-    private func beginImpact(at now: Double) {
+    private func beginImpact(at now: Double, center rawCenter: SIMD2<Float>) {
         phase = .impact
         impactStartedAt = now
         phaseStartedAt = now
@@ -566,7 +570,13 @@ final class HollowPurpleStateMachine {
         flash = 1
         shake = 30
         let count = Int(300 + 300 * releaseCharge)
-        let center = flightCenter(at: now)
+        // Collide with the visible camera/space boundary instead of detonating
+        // off-screen. The shock front always originates inside the frame.
+        let center = SIMD2<Float>(
+            min(0.92, max(0.08, rawCenter.x)),
+            min(0.92, max(0.08, rawCenter.y))
+        )
+        impactCenter = center
         spawnBurst(origin: center, count: count, speedLow: 0.47, speedHigh: 1.49, lifeLow: 0.55, lifeHigh: 1.25, sizeLow: 0.003, sizeHigh: 0.017, palette: [HollowPurpleConfig.hotWhite, HollowPurpleConfig.purple, HollowPurpleConfig.blueTint], gravity: 0.203, drag: 0.93)
     }
 
@@ -660,7 +670,8 @@ final class HollowPurpleStateMachine {
             blueOrbProgress: blueGrowth, redOrbProgress: redGrowth,
             hasSecondHand: rightTarget != nil, orbMid: lastOrbMid,
             charge: lastCharge, releaseAge: releaseAge, flightProgress: k,
-            flightCenter: flightCenter(at: now), flightRadius: radiusPx / HollowPurpleConfig.referenceWidth,
+            flightCenter: (phase == .impact || phase == .cooldown) ? impactCenter : flightCenter(at: now),
+            flightRadius: radiusPx / HollowPurpleConfig.referenceWidth,
             flightDirection: flightDirection, impactAge: impactAge, impactStrength: impactStrength,
             shakePixels: shake, flash: flash,
             strength: min(2, max(0, strength)), glow: glow, purpleColor: purpleColor,

@@ -41,6 +41,28 @@ static inline float hp_hash(float n) {
     return fract(sin(n * 127.1 + 311.7) * 43758.5453);
 }
 
+static inline float hp_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hp_hash(dot(i, float2(127.1, 311.7)));
+    float b = hp_hash(dot(i + float2(1.0, 0.0), float2(127.1, 311.7)));
+    float c = hp_hash(dot(i + float2(0.0, 1.0), float2(127.1, 311.7)));
+    float d = hp_hash(dot(i + float2(1.0, 1.0), float2(127.1, 311.7)));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+static inline float hp_fbm(float2 p) {
+    float value = 0.0;
+    float amplitude = 0.55;
+    for (int i = 0; i < 3; i++) {
+        value += amplitude * hp_noise(p);
+        p = float2(p.x * 1.63 - p.y * 1.17 + 13.7, p.x * 1.17 + p.y * 1.63 + 5.1);
+        amplitude *= 0.5;
+    }
+    return value;
+}
+
 // Procedural, animated plasma orb. All coordinates/radius are in screen widths.
 static inline float3 hp_energy(
     float2 widthPoint, float2 centerWidth, float radius, float3 color,
@@ -55,16 +77,24 @@ static inline float3 hp_energy(
     float halo = exp(-r * r * 2.0) * (1.0 - body);
     float rim = exp(-pow((r - 0.93) * 12.0, 2.0)) * body;
     float angle = atan2(n.y, n.x);
-    float plasma = 0.58
-        + 0.21 * sin(n.x * 10.0 + sin(n.y * 7.0 + time * 1.8) * 1.8 + time * 1.4 + seed)
-        + 0.15 * sin(n.y * 15.0 - n.x * 8.0 - time * 2.6 + seed * 2.1);
-    float strands = pow(max(0.0, sin(angle * 6.0 + r * 10.0 - time * 3.6 + seed)), 8.0);
-    float core = exp(-r * r * 17.0);
+    // Domain-warped, flowing plasma instead of a flat radial gradient. The
+    // folded noise creates luminous fibres, dark rolling pockets and a curved
+    // spherical highlight that makes the orb read as a volume in camera space.
+    float2 p = n * 2.35 + seed * 2.17;
+    float2 flow = p + float2(time * 0.42, -time * 0.31);
+    float2 warp = float2(hp_fbm(flow + seed * 0.71), hp_fbm(flow * 1.17 + float2(9.3, -4.7))) - 0.5;
+    float turbulence = hp_fbm(p * 1.72 + warp * 2.1 + float2(-time * 0.58, time * 0.39));
+    float filaments = pow(saturate(1.0 - abs(2.0 * turbulence - 1.0)), 2.6);
+    float strands = pow(max(0.0, sin(angle * 6.0 + r * 12.0 - time * 4.1 + warp.x * 7.0 + seed)), 8.0);
+    float sphere = sqrt(max(0.0, 1.0 - min(r, 1.0) * min(r, 1.0)));
+    float core = exp(-r * r * 15.0);
     float3 white = mix(color, float3(1.0, 0.97, 1.0), 0.64);
-    // A dense, clearly colored body (coverage is composited over the camera in
-    // hp_scene_fragment) plus a small white-hot centre and crisp rim.
-    float3 v = color * (body * (0.92 + 0.22 * plasma) + halo * 0.30 + strands * body * 0.42);
-    v += white * (core * 0.58 + rim * 0.52);
+    float3 deep = color * 0.42;
+    float3 v = body * (deep + color * (0.48 + 0.88 * turbulence));
+    v += body * mix(color, white, 0.62) * (filaments * 0.62 * sphere + strands * 0.34);
+    v += body * white * core * (0.30 + 0.30 * sphere);
+    v += color * halo * 0.34;
+    v += white * rim * 0.62;
     // Two thin concentric rings travel outward around the orb.
     float ring1 = exp(-pow((r - 1.30) * 21.0, 2.0));
     float ring2 = exp(-pow((r - 1.56) * 25.0, 2.0));
@@ -164,7 +194,7 @@ fragment float4 hp_scene_fragment(
 
     // IMPACT: two expanding rings plus a short-lived afterglow.
     float impactAge = u.feedback.z;
-    if (impactAge >= 0.0 && impactAge < 1.2) {
+    if (impactAge >= 0.0 && impactAge < 1.35) {
         float2 c = hp_to_width_units(u.purple.xy, aspect);
         float2 d = hp_to_width_units(uv, aspect) - c;
         float dist = length(d);
@@ -178,6 +208,17 @@ fragment float4 hp_scene_fragment(
         }
         float afterglow = exp(-max(0.0, impactAge - 0.12) * 5.0) * (1.0 - saturate(impactAge / 1.05));
         energy += purpleLinear * afterglow * 0.14 * saturate(u.gather.w);
+        // The fast collision front tears outward past the slower shock rings.
+        float frontRadius = 0.045 + 1.42 * impactAge;
+        float shock = exp(-pow((dist - frontRadius) / 0.055, 2.0)) * exp(-impactAge * 1.85);
+        energy += mix(purpleLinear, float3(1.0), 0.56) * shock * 1.25 * saturate(u.gather.w);
+        // Jagged radial space fissures, strongest at the collision instant.
+        float angle = atan2(d.y, d.x);
+        float bend = 1.7 * sin(angle * 5.0 + time * 2.4) + 0.8 * sin(angle * 9.0 - time * 3.2);
+        float spokes = pow(max(0.0, sin(angle * 11.0 + bend)), 34.0)
+            + 0.55 * pow(max(0.0, sin(angle * 17.0 - bend * 0.7)), 46.0);
+        float fissure = spokes * exp(-dist * 4.2) * smoothstep(0.015, 0.22, dist) * exp(-impactAge * 3.0);
+        energy += mix(purpleLinear, float3(1.0), 0.62) * fissure * 1.15 * saturate(u.gather.w);
     }
 
     energy *= u.color.a;
@@ -254,6 +295,24 @@ fragment float4 hp_composite_fragment(
         float r = length(d);
         distortion = d / max(r, 0.0001) * sin(r * 72.0 - u.timing.x * 8.0) * 0.0045 * u.post.z;
     }
+    // IMPACT: a travelling compression front bends camera pixels around the
+    // collision point, followed by two decaying spatial ripples. This is a UV
+    // displacement field (not a flat overlay), so the room and hands visibly
+    // wobble as the shock passes.
+    float impactAge = u.feedback.z;
+    if (impactAge >= 0.0 && impactAge < 1.05) {
+        float2 d = uv - u.purple.xy;
+        float2 dw = float2(d.x, d.y / aspect);
+        float r = max(0.0001, length(dw));
+        float2 dirW = dw / r;
+        float front = 0.04 + 1.45 * impactAge;
+        float band = exp(-pow((r - front) / 0.070, 2.0));
+        float behind = max(0.0, front - r);
+        float tail = exp(-behind * 5.2) * sin(behind * 78.0 - impactAge * 22.0);
+        float fade = exp(-impactAge * 1.7) * saturate(u.gather.w);
+        float2 offsetUV = float2(dirW.x, dirW.y * aspect);
+        distortion -= offsetUV * (band * 0.020 + tail * 0.010) * fade;
+    }
     float2 suv = clamp(uv + distortion, float2(0.001), float2(0.999));
 
     float3 color = scene.sample(texSampler, suv).rgb;
@@ -266,7 +325,7 @@ fragment float4 hp_composite_fragment(
         color.g = scene.sample(texSampler, suv).g;
         color.b = scene.sample(texSampler, clamp(suv - dir * amount, float2(0.001), float2(0.999))).b;
     }
-    if (u.post.w > 0.0001 && phase > 3.5 && phase < 4.5) {
+    if (u.post.w > 0.0001 && phase > 3.5 && phase < 5.5) {
         float2 dir = uv - u.purple.xy;
         float3 sum = color;
         for (int i = 1; i <= 5; i++) {
