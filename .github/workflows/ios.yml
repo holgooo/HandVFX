@@ -39,7 +39,7 @@ jobs:
 
       - name: Run unit tests on an available iPhone Simulator
         env:
-          HANDVFX_SNAPSHOT_DIR: ${{ github.workspace }}/hollow-snapshots
+          TEST_RUNNER_HANDVFX_SNAPSHOT_DIR: ${{ github.workspace }}/hollow-snapshots
         run: |
           set -o pipefail
           UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
