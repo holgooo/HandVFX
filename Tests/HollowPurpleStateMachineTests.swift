@@ -49,7 +49,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .cooldown)
         for _ in 0..<55 { tick([]) }
         XCTAssertEqual(machine.phase, .idle)
-        XCTAssertEqual(Array(seen.prefix(7)), [.idle, .gather, .charge, .release, .flight, .impact, .cooldown])
+        XCTAssertEqual(seen, [.gather, .charge, .release, .flight, .impact, .cooldown, .idle])
     }
 
     func testCanReleaseBeforeChargeCompletes() {
@@ -123,7 +123,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             XCTAssertFalse(state.hasSecondHand)
         }
         XCTAssertEqual(machine.phase, .gather)
-        XCTAssertEqual(seen, [.idle, .gather])
+        XCTAssertEqual(seen, [.gather])
         XCTAssertEqual(machine.lastCharge, 0)
     }
 
