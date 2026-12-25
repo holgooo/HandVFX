@@ -11,7 +11,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         ]
     }
 
-    func testFirstHandMakesBlueSecondMakesRedThenChargeReleaseAndCooldown() {
+    func testFirstHandBlueSecondRedThenApproachFusesAndWholeSequenceRuns() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
         var lastState: HollowPurpleRenderState?
@@ -22,18 +22,18 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             if seen.last != machine.phase { seen.append(machine.phase) }
         }
         let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
-        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let both = pair(blueTip: 0.44, redTip: 0.56)
         let separated = pair(blueTip: 0.16, redTip: 0.84)
 
         for _ in 0..<15 { tick(blueOnly) }
         XCTAssertEqual(machine.phase, .gather)
         XCTAssertEqual(lastState?.hasSecondHand, false)
         XCTAssertGreaterThan(lastState?.blueOrbProgress ?? 0, 0.5)
-        XCTAssertEqual(lastState?.redOrbProgress ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(lastState?.gatherProgress ?? -1, 0, accuracy: 0.001)
 
-        for _ in 0..<30 { tick(both) }
-        XCTAssertEqual(machine.phase, .charge)
-        XCTAssertEqual(lastState?.hasSecondHand, true)
+        for _ in 0..<70 { tick(both) }
+        XCTAssertEqual(machine.phase, .charge, "The red ball must wait for close fingers and the 0.12s hold")
+        XCTAssertEqual(lastState?.gatherProgress ?? 0, 1, accuracy: 0.001)
         for _ in 0..<65 { tick(both) }
         XCTAssertEqual(machine.phase, .charge)
         XCTAssertEqual(machine.lastCharge, 1, accuracy: 0.05)
@@ -52,14 +52,40 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(seen, [.gather, .charge, .release, .flight, .impact, .cooldown, .idle])
     }
 
+    func testRedAppearsButDoesNotFuseUntilIndexFingersActuallyApproach() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        var state: HollowPurpleRenderState?
+        let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
+        let far = pair(blueTip: 0.30, redTip: 0.70)
+        let near = pair(blueTip: 0.44, redTip: 0.56)
+        for _ in 0..<15 { time += 0.02; state = machine.update(hands: blueOnly, at: time, aspect: aspect) }
+        for _ in 0..<80 { time += 0.02; state = machine.update(hands: far, at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .gather, "A timer alone must never fuse the balls")
+        XCTAssertEqual(state?.hasSecondHand, true)
+        XCTAssertEqual(state?.redOrbProgress ?? 0, 1, accuracy: 0.05)
+        let farProgress = state?.gatherProgress ?? 0
+        XCTAssertGreaterThan(farProgress, 0.1)
+        XCTAssertLessThan(farProgress, 0.8, "The balls should be on their way but not fused while fingers stay far")
+
+        var fused = false
+        for _ in 0..<80 {
+            time += 0.02
+            state = machine.update(hands: near, at: time, aspect: aspect)
+            if machine.phase == .charge { fused = true; break }
+        }
+        XCTAssertTrue(fused)
+        XCTAssertEqual(state?.gatherProgress ?? 0, 1, accuracy: 0.001)
+    }
+
     func testCanReleaseBeforeChargeCompletes() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
         let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
-        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let both = pair(blueTip: 0.44, redTip: 0.56)
         let separated = pair(blueTip: 0.16, redTip: 0.84)
         for _ in 0..<15 { time += 0.02; machine.update(hands: blueOnly, at: time, aspect: aspect) }
-        while machine.phase != .charge && time < 3 {
+        while machine.phase != .charge && time < 4 {
             time += 0.02
             machine.update(hands: both, at: time, aspect: aspect)
         }
@@ -81,20 +107,19 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     func testHandLossCancelsChargeButFlightAndImpactFinishWithoutHands() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
-        let both = pair(blueTip: 0.40, redTip: 0.60)
+        let both = pair(blueTip: 0.44, redTip: 0.56)
         let separated = pair(blueTip: 0.16, redTip: 0.84)
         func feed(_ hands: [HandObservation], count: Int) {
             for _ in 0..<count { time += 0.02; machine.update(hands: hands, at: time, aspect: aspect) }
         }
-        while machine.phase != .charge && time < 3 { feed(both, count: 1) }
+        while machine.phase != .charge && time < 4 { feed(both, count: 1) }
         XCTAssertEqual(machine.phase, .charge)
         feed([], count: 40)
         XCTAssertEqual(machine.phase, .idle)
 
-        // A fresh first hand starts blue, then the second starts red before release.
         feed([hand(center: 0.34, tip: 0.40, side: "left", id: 0)], count: 10)
         XCTAssertEqual(machine.phase, .gather)
-        while machine.phase != .charge && time < 5 { feed(both, count: 1) }
+        while machine.phase != .charge && time < 6 { feed(both, count: 1) }
         for _ in 0..<60 {
             time += 0.02
             machine.update(hands: separated, at: time, aspect: aspect)
@@ -125,23 +150,6 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .gather)
         XCTAssertEqual(seen, [.gather])
         XCTAssertEqual(machine.lastCharge, 0)
-    }
-
-    func testFarApartHandsDoNotInstantlyReleaseAfterChargeStarts() {
-        let machine = HollowPurpleStateMachine()
-        var time = 0.0
-        let far = pair(blueTip: 0.14, redTip: 0.86)
-        for _ in 0..<80 {
-            time += 0.02
-            machine.update(hands: far, at: time, aspect: aspect)
-            if machine.phase == .charge { break }
-        }
-        XCTAssertEqual(machine.phase, .charge)
-        for _ in 0..<30 {
-            time += 0.02
-            machine.update(hands: far, at: time, aspect: aspect)
-        }
-        XCTAssertEqual(machine.phase, .charge, "A large starting separation is the baseline, not an outward flick")
     }
 
     /// Builds a compact 21-point hand whose palm average and index tip are known.

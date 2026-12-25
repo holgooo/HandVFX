@@ -16,6 +16,10 @@ enum HollowPurpleConfig {
     static let gatherDistance: Float = 0.20
     static let gatherExitDistance: Float = 0.24
     static let releaseDistance: Float = 0.32
+    static let gatherConvergeStart: Float = 0.55
+    static let gatherRadiusStartPx: Float = 18
+    static let gatherRadiusReadyPx: Float = 55
+    static let gatherRadiusFusedPx: Float = 110
     static let gatherConfirm: Double = 0.12
     static let gatherDuration: Double = 0.50
     static let chargeDuration: Double = 1.20
@@ -148,8 +152,10 @@ final class HollowPurpleStateMachine {
     private var firstHandKey: String?
     private var blueStartedAt: Double = 0
     private var redEnteredAt: Double?
+    private var fusionHoldSince: Double?
     private var blueGrowth: Float = 0
     private var redGrowth: Float = 0
+    private var convergenceProgress: Float = 0
     private var chargeStartTipDistance: Float = 0
     private var lastOrbMid = SIMD2<Float>(0.5, 0.5)
     private var gatherElapsed: Double = 0
@@ -204,8 +210,10 @@ final class HollowPurpleStateMachine {
         firstHandKey = nil
         blueStartedAt = time
         redEnteredAt = nil
+        fusionHoldSince = nil
         blueGrowth = 0
         redGrowth = 0
+        convergenceProgress = 0
         chargeStartTipDistance = 0
         lastOrbMid = SIMD2<Float>(0.5, 0.5)
         gatherElapsed = 0
@@ -257,6 +265,8 @@ final class HollowPurpleStateMachine {
             blueGrowth = 0
             redGrowth = 0
             redEnteredAt = nil
+            fusionHoldSince = nil
+            convergenceProgress = 0
             lastFirstSeenAt = now
             phase = .gather
             phaseStartedAt = now
@@ -321,34 +331,60 @@ final class HollowPurpleStateMachine {
         case .gather:
             if let left {
                 blueGrowth = min(1, max(blueGrowth, Float((now - blueStartedAt) / HollowPurpleConfig.gatherDuration)))
-                let blueRadius = 18 + 37 * blueGrowth
                 if let right {
-                    if redEnteredAt == nil { redEnteredAt = now; gatherElapsed = 0; redGrowth = 0 }
+                    if redEnteredAt == nil {
+                        redEnteredAt = now
+                        gatherElapsed = 0
+                        redGrowth = 0
+                        fusionHoldSince = nil
+                    }
                     gatherElapsed += dt
                     redGrowth = Float(min(1, gatherElapsed / HollowPurpleConfig.gatherDuration))
-                    let redRadius = 18 + 37 * redGrowth
+                    let span = max(0.001, HollowPurpleConfig.gatherConvergeStart - HollowPurpleConfig.gatherDistance)
+                    convergenceProgress = max(0, min(1, (HollowPurpleConfig.gatherConvergeStart - tipDistance) / span))
+                    let blueBase = HollowPurpleConfig.gatherRadiusStartPx +
+                        (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * blueGrowth
+                    let redBase = HollowPurpleConfig.gatherRadiusStartPx +
+                        (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * redGrowth
+                    let blueRadiusPx = blueBase + (HollowPurpleConfig.gatherRadiusFusedPx - blueBase) * convergenceProgress
+                    let redRadiusPx = redBase + (HollowPurpleConfig.gatherRadiusFusedPx - redBase) * convergenceProgress
+                    let blueCenter = left.tip + (mid - left.tip) * convergenceProgress
+                    let redCenter = right.tip + (mid - right.tip) * convergenceProgress
                     gatherAccumulator += Float(dt) * 40
                     while gatherAccumulator >= 1 {
                         gatherAccumulator -= 1
-                        spawnGatherParticle(center: left.tip, radius: blueRadius, color: HollowPurpleConfig.gatherBlue)
-                        spawnGatherParticle(center: right.tip, radius: redRadius, color: HollowPurpleConfig.gatherRed)
+                        spawnGatherParticle(center: blueCenter, radius: blueRadiusPx, color: HollowPurpleConfig.gatherBlue)
+                        spawnGatherParticle(center: redCenter, radius: redRadiusPx, color: HollowPurpleConfig.gatherRed)
                     }
-                    if redGrowth >= 1 {
+                    if tipDistance <= HollowPurpleConfig.gatherDistance {
+                        if fusionHoldSince == nil { fusionHoldSince = now }
+                    } else if tipDistance > HollowPurpleConfig.gatherExitDistance {
+                        fusionHoldSince = nil
+                    }
+                    if let fusionHoldSince, now - fusionHoldSince >= HollowPurpleConfig.gatherConfirm {
                         phase = .charge
                         phaseStartedAt = now
                         chargeElapsed = 0
                         lastCharge = 0
                         chargeStartTipDistance = tipDistance
+                        convergenceProgress = 1
+                        blueGrowth = 1
+                        redGrowth = 1
+                        self.fusionHoldSince = nil
                         gatherAccumulator = 0
                     }
                 } else {
                     redEnteredAt = nil
                     redGrowth = 0
                     gatherElapsed = 0
+                    fusionHoldSince = nil
+                    convergenceProgress = 0
+                    let blueRadiusPx = HollowPurpleConfig.gatherRadiusStartPx +
+                        (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * blueGrowth
                     gatherAccumulator += Float(dt) * 40
                     while gatherAccumulator >= 1 {
                         gatherAccumulator -= 1
-                        spawnGatherParticle(center: left.tip, radius: blueRadius, color: HollowPurpleConfig.gatherBlue)
+                        spawnGatherParticle(center: left.tip, radius: blueRadiusPx, color: HollowPurpleConfig.gatherBlue)
                     }
                 }
             } else if now - lastFirstSeenAt > HollowPurpleConfig.lostCancel {
@@ -474,8 +510,10 @@ final class HollowPurpleStateMachine {
         lastCharge = 0
         firstHandKey = nil
         redEnteredAt = nil
+        fusionHoldSince = nil
         blueGrowth = 0
         redGrowth = 0
+        convergenceProgress = 0
     }
 
     private func cancelGather(at now: Double) {
@@ -613,7 +651,7 @@ final class HollowPurpleStateMachine {
             leftPalm: left.palm, rightPalm: right.palm, leftTip: left.tip, rightTip: right.tip,
             palmMid: lastOrbMid, tipDistance: lastTipDistance, palmSize: lastPalmSize,
             palmSpeed: lastPalmSpeed,
-            gatherProgress: max(blueGrowth, redGrowth),
+            gatherProgress: convergenceProgress,
             blueOrbProgress: blueGrowth, redOrbProgress: redGrowth,
             hasSecondHand: rightTarget != nil, orbMid: lastOrbMid,
             charge: lastCharge, releaseAge: releaseAge, flightProgress: k,

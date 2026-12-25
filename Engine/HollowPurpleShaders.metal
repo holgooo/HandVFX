@@ -51,24 +51,35 @@ static inline float3 hp_energy(
     float2 n = d / radius;
     float r = length(n);
     if (r > 2.6) return float3(0.0);
-    float body = smoothstep(1.03, 0.94, r);
-    float halo = exp(-r * r * 2.2) * (1.0 - body);
-    float rim = exp(-pow((r - 0.94) * 11.0, 2.0)) * body;
+    float body = smoothstep(1.035, 0.945, r);
+    float halo = exp(-r * r * 2.0) * (1.0 - body);
+    float rim = exp(-pow((r - 0.93) * 12.0, 2.0)) * body;
     float angle = atan2(n.y, n.x);
     float plasma = 0.58
         + 0.21 * sin(n.x * 10.0 + sin(n.y * 7.0 + time * 1.8) * 1.8 + time * 1.4 + seed)
         + 0.15 * sin(n.y * 15.0 - n.x * 8.0 - time * 2.6 + seed * 2.1);
     float strands = pow(max(0.0, sin(angle * 6.0 + r * 10.0 - time * 3.6 + seed)), 8.0);
-    float core = exp(-r * r * 8.0);
-    float3 white = mix(color, float3(1.0, 0.97, 1.0), 0.82);
-    float3 v = color * (body * plasma * 0.82 + halo * 0.22 + strands * body * 0.55);
-    v += white * (core * 0.95 + rim * 0.42);
+    float core = exp(-r * r * 17.0);
+    float3 white = mix(color, float3(1.0, 0.97, 1.0), 0.64);
+    // A dense, clearly colored body (coverage is composited over the camera in
+    // hp_scene_fragment) plus a small white-hot centre and crisp rim.
+    float3 v = color * (body * (0.92 + 0.22 * plasma) + halo * 0.30 + strands * body * 0.42);
+    v += white * (core * 0.58 + rim * 0.52);
     // Two thin concentric rings travel outward around the orb.
     float ring1 = exp(-pow((r - 1.30) * 21.0, 2.0));
     float ring2 = exp(-pow((r - 1.56) * 25.0, 2.0));
     float ringPulse = 0.64 + 0.36 * sin(time * 2.4 + seed);
-    v += mix(color, white, 0.24) * (ring1 * 0.36 + ring2 * 0.16) * ringPulse * body;
+    v += mix(color, white, 0.24) * (ring1 * 0.46 + ring2 * 0.20) * ringPulse * body;
     return v * strength;
+}
+
+static inline float hp_coverage(
+    float2 uv, float aspect, float2 center, float radius
+) {
+    if (radius < 0.0005) return 0.0;
+    float2 d = hp_to_width_units(uv, aspect) - hp_to_width_units(center, aspect);
+    float r = length(d) / radius;
+    return smoothstep(1.035, 0.945, r);
 }
 
 static inline float3 hp_energy_screen(
@@ -92,15 +103,22 @@ fragment float4 hp_scene_fragment(
     float time = u.timing.x;
     float3 cameraColor = camera.sample(texSampler, uv).rgb;
     float3 energy = float3(0.0);
+    float coverage = 0.0;
+    float3 purpleLinear = pow(max(u.color.rgb, float3(0.0)), float3(2.2));
+    float3 blueLinear = pow(float3(70.0 / 255.0, 150.0 / 255.0, 1.0), float3(2.2));
+    float3 redLinear = pow(float3(1.0, 70.0 / 255.0, 90.0 / 255.0), float3(2.2));
 
     if (u.left.w > 0.001) {
-        energy += hp_energy_screen(uv, aspect, u.left.xy, u.left.z, float3(0.275, 0.588, 1.0), time, u.left.w, 1.7);
+        energy += hp_energy_screen(uv, aspect, u.left.xy, u.left.z, blueLinear, time, u.left.w, 1.7);
+        coverage = max(coverage, hp_coverage(uv, aspect, u.left.xy, u.left.z));
     }
     if (u.right.w > 0.001) {
-        energy += hp_energy_screen(uv, aspect, u.right.xy, u.right.z, float3(1.0, 0.275, 0.353), time, u.right.w, 4.1);
+        energy += hp_energy_screen(uv, aspect, u.right.xy, u.right.z, redLinear, time, u.right.w, 4.1);
+        coverage = max(coverage, hp_coverage(uv, aspect, u.right.xy, u.right.z));
     }
     if (u.purple.w > 0.001) {
-        energy += hp_energy_screen(uv, aspect, u.purple.xy, u.purple.z, u.color.rgb, time, u.purple.w, 7.7);
+        energy += hp_energy_screen(uv, aspect, u.purple.xy, u.purple.z, purpleLinear, time, u.purple.w, 7.7);
+        coverage = max(coverage, hp_coverage(uv, aspect, u.purple.xy, u.purple.z));
     }
 
     // GATHER/CHARGE: particles and orbs pull toward the two palms / midpoint.
@@ -109,7 +127,7 @@ fragment float4 hp_scene_fragment(
         float2 p = hp_to_width_units(uv, aspect);
         float2 c = hp_to_width_units(u.purple.xy, aspect);
         float ring = exp(-pow((length(p - c) - u.purple.z * 2.2) * 22.0, 2.0));
-        energy += u.color.rgb * ring * 0.35 * u.gather.y;
+        energy += purpleLinear * ring * 0.35 * u.gather.y;
     }
 
     // FLIGHT: speed lines trailing behind the orb along the palm velocity.
@@ -127,7 +145,7 @@ fragment float4 hp_scene_fragment(
         float linePhase = atan2(d.y, d.x) * 3.0 + time * 10.0 + k * 8.0;
         float lines = pow(max(0.0, sin(linePhase)), 16.0) * exp(-across * 18.0);
         lines *= smoothstep(0.80, 0.08, along / max(0.14, 0.5 * k + 0.12));
-        energy += mix(u.color.rgb, float3(1.0), 0.45) * lines * 0.55;
+        energy += mix(purpleLinear, float3(1.0), 0.45) * lines * 0.55;
     }
 
     // RELEASE shockwave: radius travels from 0 to 1.5 × screen height.
@@ -141,7 +159,7 @@ fragment float4 hp_scene_fragment(
         float ring = exp(-pow((r - 1.0) * 42.0, 2.0)) * (1.0 - p);
         energy += mix(float3(0.72, 0.60, 1.0), float3(1.0), 0.45) * ring * 0.75;
         float trailGlow = exp(-max(0.0, r - 1.0) * 7.0) * step(1.0, r) * (1.0 - p) * 0.15;
-        energy += u.color.rgb * trailGlow;
+        energy += purpleLinear * trailGlow;
     }
 
     // IMPACT: two expanding rings plus a short-lived afterglow.
@@ -156,13 +174,15 @@ fragment float4 hp_scene_fragment(
             float p = saturate(t / 0.62);
             float radiusW = (0.04 + 0.82 * p) * (1.0 - 0.18 * float(i));
             float ring = exp(-pow((dist / max(radiusW, 0.002) - 1.0) * 38.0, 2.0)) * (1.0 - p);
-            energy += mix(u.color.rgb, float3(1.0), 0.40) * ring * (0.85 - 0.25 * float(i)) * saturate(u.gather.w);
+            energy += mix(purpleLinear, float3(1.0), 0.40) * ring * (0.85 - 0.25 * float(i)) * saturate(u.gather.w);
         }
         float afterglow = exp(-max(0.0, impactAge - 0.12) * 5.0) * (1.0 - saturate(impactAge / 1.05));
-        energy += u.color.rgb * afterglow * 0.14 * saturate(u.gather.w);
+        energy += purpleLinear * afterglow * 0.14 * saturate(u.gather.w);
     }
 
     energy *= u.color.a;
+    coverage = saturate(coverage * saturate(u.color.a));
+    cameraColor *= (1.0 - 0.94 * coverage);
     return float4(cameraColor + energy, 1.0);
 }
 
@@ -316,5 +336,6 @@ fragment float4 hp_particle_fragment(HPParticleOut in [[stage_in]]) {
     float falloff = smoothstep(1.0, 0.0, radius);
     float core = pow(max(0.0, 1.0 - radius), 3.0);
     float alpha = in.color.a * falloff;
-    return float4(in.color.rgb * (0.55 + core * 1.5) * alpha, alpha);
+    float3 linearColor = pow(max(in.color.rgb, float3(0.0)), float3(2.2));
+    return float4(linearColor * (1.25 + core * 2.4) * alpha, alpha);
 }

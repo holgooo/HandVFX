@@ -239,11 +239,17 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         case .cooldown: phase = 6
         }
         u.timing = SIMD4<Float>(state.time, state.dt, state.aspect, phase)
-        let blueRadius = (18 + 37 * state.blueOrbProgress) / HollowPurpleConfig.referenceWidth
-        let redRadius = (18 + 37 * state.redOrbProgress) / HollowPurpleConfig.referenceWidth
+        let blueBase = HollowPurpleConfig.gatherRadiusStartPx +
+            (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * state.blueOrbProgress
+        let redBase = HollowPurpleConfig.gatherRadiusStartPx +
+            (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * state.redOrbProgress
+        let blueRadiusPx = blueBase + (HollowPurpleConfig.gatherRadiusFusedPx - blueBase) * state.gatherProgress
+        let redRadiusPx = redBase + (HollowPurpleConfig.gatherRadiusFusedPx - redBase) * state.gatherProgress
+        let blueRadius = blueRadiusPx / HollowPurpleConfig.referenceWidth
+        let redRadius = redRadiusPx / HollowPurpleConfig.referenceWidth
         switch state.phase {
         case .gather:
-            let converge = state.hasSecondHand ? state.redOrbProgress : 0
+            let converge = state.hasSecondHand ? state.gatherProgress : 0
             let blueCenter = state.leftTip + (state.orbMid - state.leftTip) * converge
             let redCenter = state.rightTip + (state.orbMid - state.rightTip) * state.redOrbProgress
             u.left = SIMD4<Float>(blueCenter.x, blueCenter.y, max(0.003, blueRadius), 1)
@@ -278,7 +284,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         let glow: Float = state.glow ? 1 : 0
         let energyPhase = state.phase != .idle
         u.post = SIMD4<Float>(
-            glow * (energyPhase ? 0.95 : 0),
+            glow * (energyPhase ? 1.15 : 0),
             state.phase == .flight ? 0.55 + 0.35 * state.flightProgress : 0,
             state.phase == .charge ? 0.22 * state.charge : (state.phase == .flight ? 0.26 : 0),
             state.phase == .flight ? 0.35 + 0.45 * state.flightProgress : 0
