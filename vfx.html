@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>虚式·茈 — 手势特效原型</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05050a; color: #e9e9f2;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { position: relative; width: min(100vw, 177.78vh); aspect-ratio: 16 / 9; }
+  #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #000; border-radius: 10px; }
+  #video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  #hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between;
+    padding: 14px; pointer-events: none; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chip { background: rgba(8, 6, 18, .55); border: 1px solid rgba(160, 100, 255, .3); border-radius: 999px;
+    padding: 4px 10px; font-size: 12px; backdrop-filter: blur(6px); }
+  #stateText { color: #c79bff; font-weight: 600; }
+  #bar { width: 180px; height: 6px; border-radius: 999px; background: rgba(255,255,255,.14); overflow: hidden; }
+  #barFill { height: 100%; width: 0%; background: linear-gradient(90deg, #4aa6ff, #b04dff); }
+  #controls { display: flex; gap: 8px; pointer-events: auto; }
+  button { background: rgba(20, 16, 36, .75); color: #eee; border: 1px solid rgba(160, 100, 255, .35);
+    border-radius: 9px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  button:hover { background: rgba(48, 36, 84, .85); }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 24px; font-size: 14px; line-height: 1.7; color: #bbb; white-space: pre-line; }
+  #msg.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="hud">
+    <div class="row">
+      <span class="chip">虚式 · 茈 <small style="opacity:.45">prototype</small></span>
+      <span class="chip">状态 <b id="stateText">加载中</b></span>
+      <span class="chip"><b id="fpsText">--</b> fps</span>
+    </div>
+    <div class="row" style="justify-content:space-between;align-items:flex-end;">
+      <div class="row">
+        <div id="bar"><div id="barFill"></div></div>
+        <span class="chip">双手食指靠拢蓄力，猛推或拉开释放</span>
+      </div>
+      <div id="controls">
+        <button id="btnSwap">切换摄像头</button>
+        <button id="btnSkeleton">骨骼 开</button>
+      </div>
+    </div>
+  </div>
+  <div id="msg">正在加载手势模型…</div>
+</div>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
+
+/* ---------------- DOM ---------------- */
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const msgEl = document.getElementById("msg");
+const stateEl = document.getElementById("stateText");
+const fpsEl = document.getElementById("fpsText");
+const barFill = document.getElementById("barFill");
+
+/* ---------------- 可调阈值 ---------------- */
+const CHARGE_DIST   = 0.20;  // 双手食指距离 / 画面宽 < 此值 → 聚拢
+const RELEASE_DIST  = 0.32;  // 蓄力后拉开超过此值 → 释放
+const PUSH_SPEED    = 1.20;  // 平均手掌速度(画面宽/秒) 超过 → 释放
+const PUSH_GROW     = 1.00;  // 手部尺寸增长率(/秒) 超过 → 释放（向镜头推）
+const CHARGE_TIME   = 0.85;  // 蓄满所需秒数
+const HOLD_TO_START = 0.12;  // 靠拢持续多久开始蓄力
+const COOLDOWN      = 1.0;   // 冷却秒数
+
+/* ---------------- 状态 ---------------- */
+const S = { IDLE: 0, CHARGE: 1, RELEASE: 2, COOLDOWN: 3 };
+let state = S.IDLE;
+let charge = 0, chargeHold = 0, cooldownUntil = 0, chargeMid = null;
+
+let handsNow = [], prevPalms = [], prevSizes = [];
+let projectile = null, particles = [], flash = 0, shake = 0;
+
+let W = 1280, H = 720;
+let timeSec = 0, dt = 0.016, detDt = 0.016;
+let lastDetectAt = 0, lastFrame = performance.now(), lastVideoTime = -1;
+
+let landmarker = null;
+let facingMode = "user", mirror = true, showSkeleton = true;
+
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17]
+];
+
+/* ---------------- 工具 ---------------- */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const hexToRgb = (h) => {
+  h = h.replace("#", "");
+  return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+};
+function palmOf(lm) {                    // 掌心像素坐标
+  const ids = [0,5,9,13,17];
+  let x = 0, y = 0;
+  for (const i of ids) { x += lm[i].x; y += lm[i].y; }
+  return { x: (x / 5) * W, y: (y / 5) * H };
+}
+function handSizeOf(lm) {                // 手腕→中指根 像素距离
+  return Math.hypot((lm[0].x - lm[9].x) * W, (lm[0].y - lm[9].y) * H);
+}
+function palmNormX(lm) { let s = 0; for (const i of [0,5,9,13,17]) s += lm[i].x; return s / 5; }
+
+/* ---------------- 识别结果处理 ---------------- */
+function handleResult(res) {
+  const hs = [];
+  if (res && res.landmarks) {
+    for (let i = 0; i < res.landmarks.length; i++) {
+      hs.push(res.landmarks[i].map(p => ({ x: mirror ? 1 - p.x : p.x, y: p.y })));
+    }
+  }
+  hs.sort((a, b) => palmNormX(a) - palmNormX(b));
+  handsNow = hs;
+  updateState();
+}
+
+function updateState() {
+  const t = performance.now() / 1000;
+  const hs = handsNow;
+  const palms = hs.map(palmOf);
+  const sizes = hs.map(handSizeOf);
+
+  let dNorm = Infinity, mid = null;
+  if (hs.length >= 2) {
+    const ax = hs[0][8].x * W, ay = hs[0][8].y * H;
+    const bx = hs[1][8].x * W, by = hs[1][8].y * H;
+    dNorm = Math.hypot(ax - bx, ay - by) / W;
+    mid = { x: (ax + bx) / 2, y: (ay + by) / 2 };
+  }
+
+  let avgSpeed = 0, sizeGrow = 0;
+  if (prevPalms.length && palms.length) {
+    const n = Math.min(prevPalms.length, palms.length);
+    for (let i = 0; i < n; i++)
+      avgSpeed += Math.hypot(palms[i].x - prevPalms[i].x, palms[i].y - prevPalms[i].y) / W / detDt;
+    avgSpeed /= n;
+    const m = Math.min(prevSizes.length, sizes.length);
+    for (let i = 0; i < m; i++)
+      sizeGrow += (sizes[i] - prevSizes[i]) / Math.max(prevSizes[i], 1) / detDt;
+    sizeGrow /= Math.max(m, 1);
+  }
+
+  if (state === S.COOLDOWN && t >= cooldownUntil) state = S.IDLE;
+
+  if (state === S.IDLE || state === S.CHARGE) {
+    const gathering = hs.length >= 2 && dNorm < CHARGE_DIST;
+    if (gathering) {
+      chargeHold += detDt;
+      chargeMid = mid;
+      if (chargeHold >= HOLD_TO_START) state = S.CHARGE;
+      if (state === S.CHARGE) charge = Math.min(1, charge + detDt / CHARGE_TIME);
+    } else if (state === S.CHARGE) {
+      const pushed = avgSpeed > PUSH_SPEED || sizeGrow > PUSH_GROW;
+      const separated = dNorm > RELEASE_DIST;
+      if (hs.length >= 2 && charge > 0.25 && (pushed || separated)) {
+        fire(mid, palms);
+      } else {
+        if (chargeMid) spawnBurst(chargeMid.x, chargeMid.y, 28, 520, ["#9b5cff"]);
+        state = S.IDLE; charge = 0; chargeHold = 0; chargeMid = null;
+      }
+    } else {
+      chargeHold = 0;
+      charge = Math.max(0, charge - detDt * 2.5);
+    }
+  }
+
+  prevPalms = palms;
+  prevSizes = sizes;
+}
+
+/* ---------------- 发射 / 爆炸 ---------------- */
+function fire(mid, palms) {
+  if (!mid) return;
+  let dx = 0, dy = 0;
+  if (prevPalms.length) {
+    const n = Math.min(prevPalms.length, palms.length);
+    for (let i = 0; i < n; i++) { dx += palms[i].x - prevPalms[i].x; dy += palms[i].y - prevPalms[i].y; }
+    dx /= n; dy /= n;
+  }
+  const len = Math.hypot(dx, dy);
+  const ux = len > 2 ? dx / len : 0, uy = len > 2 ? dy / len : -1;
+
+  const r0 = Math.max(16, Math.min(W, H) * 0.045);
+  projectile = { x: mid.x, y: mid.y, cx: mid.x, cy: mid.y, ux, uy,
+                 r0, r: r0, age: 0, dur: 0.55 };
+
+  state = S.RELEASE;
+  charge = 0; chargeHold = 0; chargeMid = null;
+  flash = Math.max(flash, 0.35);
+  shake = 18;
+  spawnBurst(mid.x, mid.y, 90, 1100, ["#b86bff", "#7a3cff", "#ffffff"]);
+}
+
+function explode(x, y) {
+  flash = 1;
+  shake = 32;
+  spawnBurst(x, y, 320, 1900, ["#c08bff", "#8a3cff", "#ffffff", "#5aa0ff"]);
+  spawnBurst(x, y, 80, 600, ["#ffffff"]);
+  state = S.COOLDOWN;
+  cooldownUntil = performance.now() / 1000 + COOLDOWN;
+}
+
+function spawnBurst(x, y, n, speed, palette) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = speed * (0.25 + Math.random() * 0.75);
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      life: 0.4 + Math.random() * 0.9, maxLife: 1.3,
+      size: 1.5 + Math.random() * 4.5,
+      color: hexToRgb(palette[(Math.random() * palette.length) | 0]),
+      drag: 0.93, grav: 260
+    });
+  }
+}
+
+/* ---------------- 每帧更新 ---------------- */
+function updateEffects() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vx *= Math.pow(p.drag, dt * 60);
+    p.vy *= Math.pow(p.drag, dt * 60);
+    p.vy += p.grav * dt;
+  }
+  if (particles.length > 1400) particles.splice(0, particles.length - 1400);
+
+  flash = Math.max(0, flash - dt * 2.4);
+  shake = Math.max(0, shake - dt * 60);
+
+  // 识别卡住 → 取消蓄力
+  if (state === S.CHARGE && performance.now() - lastDetectAt > 600) {
+    state = S.IDLE; charge = 0; chargeHold = 0; chargeMid = null;
+  }
+
+  // 蓄力：粒子被吸向中心
+  if (state === S.CHARGE && chargeMid) {
+    const n = 2 + Math.floor(charge * 4);
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.min(W, H) * (0.28 + Math.random() * 0.30);
+      const sp = 420 + Math.random() * 520;
+      const pal = Math.random() < 0.5 ? [170, 90, 255] : (Math.random() < 0.5 ? [90, 150, 255] : [255, 70, 90]);
+      particles.push({
+        x: chargeMid.x + Math.cos(ang) * rad, y: chargeMid.y + Math.sin(ang) * rad,
+        vx: -Math.cos(ang) * sp, vy: -Math.sin(ang) * sp,
+        life: 0.45, maxLife: 0.45, size: 2 + Math.random() * 3,
+        color: pal, drag: 0.97, grav: 0
+      });
+    }
+  }
+
+  // 飞行中的弹体
+  if (projectile) {
+    const p = projectile;
+    p.age += dt;
+    const k = clamp(p.age / p.dur, 0, 1);
+    p.cx = p.x + (W * 0.5 - p.x) * k * 0.55 + p.ux * k * W * 0.08;
+    p.cy = p.y + (H * 0.5 - p.y) * k * 0.55 + p.uy * k * H * 0.08;
+    p.r = p.r0 * (1 + Math.pow(k, 2) * 26);
+
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 60 + Math.random() * 260;
+      particles.push({
+        x: p.cx + (Math.random() - 0.5) * p.r * 0.6,
+        y: p.cy + (Math.random() - 0.5) * p.r * 0.6,
+        vx: Math.cos(a) * sp - p.ux * 200, vy: Math.sin(a) * sp - p.uy * 200,
+        life: 0.35, maxLife: 0.35, size: 2 + Math.random() * 4,
+        color: Math.random() < 0.6 ? [190, 120, 255] : [255, 255, 255],
+        drag: 0.94, grav: 0
+      });
+    }
+
+    if (p.age >= p.dur) {
+      explode(p.cx, p.cy);
+      projectile = null;
+    }
+  }
+}
+
+/* ---------------- 绘制 ---------------- */
+function drawOrb(x, y, r, rgb, alpha = 1) {
+  if (r <= 0) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0,    `rgba(255,255,255,${0.95 * alpha})`);
+  g.addColorStop(0.22, `rgba(${rgb},${0.88 * alpha})`);
+  g.addColorStop(0.55, `rgba(${rgb},${0.32 * alpha})`);
+  g.addColorStop(1,    `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawSkeleton() {
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  for (const lm of handsNow) {
+    ctx.strokeStyle = "rgba(140,200,255,0.32)";
+    for (const [a, b] of HAND_CONNECTIONS) {
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x * W, lm[a].y * H);
+      ctx.lineTo(lm[b].x * W, lm[b].y * H);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(200,230,255,0.75)";
+    for (const p of lm) {
+      ctx.beginPath(); ctx.arc(p.x * W, p.y * H, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCharge() {
+  const t = timeSec;
+  const pulse = 1 + 0.07 * Math.sin(t * 20);
+
+  if (handsNow.length >= 2) {
+    const p0 = palmOf(handsNow[0]), p1 = palmOf(handsNow[1]);
+    drawOrb(p0.x, p0.y, (22 + 26 * charge) * pulse, "70,150,255", 0.9);
+    drawOrb(p1.x, p1.y, (22 + 26 * charge) * pulse, "255,70,90", 0.9);
+  }
+
+  const r = 16 + 70 * charge;
+  drawOrb(chargeMid.x, chargeMid.y, r * (1 + 0.08 * Math.sin(t * 24)), "170,90,255", 0.95);
+
+  ctx.strokeStyle = `rgba(190,140,255,${0.25 + 0.4 * charge})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(chargeMid.x, chargeMid.y, r * (1.25 + 0.15 * Math.sin(t * 10)), 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawProjectile() {
+  const p = projectile;
+  ctx.strokeStyle = "rgba(190,120,255,0.35)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r1 = p.r * 1.2, r2 = p.r * (1.8 + Math.random() * 1.6);
+    ctx.beginPath();
+    ctx.moveTo(p.cx + Math.cos(a) * r1, p.cy + Math.sin(a) * r1);
+    ctx.lineTo(p.cx + Math.cos(a) * r2, p.cy + Math.sin(a) * r2);
+    ctx.stroke();
+  }
+  drawOrb(p.cx, p.cy, p.r * 1.3, "170,90,255", 0.95);
+  drawOrb(p.cx, p.cy, p.r * 0.7, "255,255,255", 0.95);
+  ctx.strokeStyle = "rgba(210,160,255,0.5)";
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(p.cx, p.cy, p.r, 0, Math.PI * 2); ctx.stroke();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    const a = clamp(p.life / p.maxLife, 0, 1);
+    ctx.fillStyle = `rgba(${p.color[0]},${p.color[1]},${p.color[2]},${a})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  // 摄像头画面（前置镜像）
+  ctx.save();
+  if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(video, 0, 0, W, H);
+  ctx.restore();
+
+  if (showSkeleton) drawSkeleton();
+
+  // 特效层（带震动）
+  ctx.save();
+  if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  ctx.globalCompositeOperation = "lighter";
+  if (state === S.CHARGE && chargeMid) drawCharge();
+  if (projectile) drawProjectile();
+  drawParticles();
+  ctx.restore();
+
+  if (flash > 0.01) {
+    ctx.fillStyle = `rgba(220,190,255,${Math.min(0.85, flash)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+/* ---------------- HUD ---------------- */
+function updateHud() {
+  const names = ["等待手势", "蓄力中", "发射！", "冷却"];
+  stateEl.textContent = names[state] + (state === S.CHARGE ? " " + Math.round(charge * 100) + "%" : "");
+  barFill.style.width = (charge * 100).toFixed(0) + "%";
+}
+
+/* ---------------- 主循环 ---------------- */
+let fpsAcc = 0, fpsCount = 0;
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  dt = Math.min(0.05, (now - lastFrame) / 1000) || 0.016;
+  lastFrame = now;
+  timeSec += dt;
+
+  if (video.readyState < 2 || !video.videoWidth) return;
+
+  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+  }
+  W = canvas.width; H = canvas.height;
+
+  // 只在有新的视频帧时跑识别
+  if (landmarker && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    detDt = Math.min(0.12, Math.max(0.008, (now - lastDetectAt) / 1000));
+    lastDetectAt = now;
+    try {
+      handleResult(landmarker.detectForVideo(video, now));
+    } catch (e) { /* 偶发时间戳问题，忽略 */ }
+  }
+
+  updateEffects();
+  updateHud();
+  render();
+
+  fpsAcc += dt; fpsCount++;
+  if (fpsAcc > 0.6) { fpsEl.textContent = Math.round(fpsCount / fpsAcc); fpsAcc = 0; fpsCount = 0; }
+}
+
+/* ---------------- 启动 ---------------- */
+async function initModel() {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm"
+  );
+  const opts = (delegate) => ({
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate
+    },
+    runningMode: "VIDEO",
+    numHands: 2,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  try {
+    landmarker = await HandLandmarker.createFromOptions(vision, opts("GPU"));
+  } catch (e) {
+    landmarker = await HandLandmarker.createFromOptions(vision, opts("CPU"));
+  }
+}
+
+async function startCamera() {
+  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+  });
+  video.srcObject = stream;
+  await video.play();
+  mirror = facingMode === "user";
+  resetState();
+}
+
+function resetState() {
+  state = S.IDLE; charge = 0; chargeHold = 0; chargeMid = null;
+  projectile = null; particles = []; flash = 0; shake = 0;
+  prevPalms = []; prevSizes = []; handsNow = [];
+}
+
+document.getElementById("btnSwap").onclick = async () => {
+  facingMode = facingMode === "user" ? "environment" : "user";
+  try { await startCamera(); } catch (e) { console.error(e); }
+};
+document.getElementById("btnSkeleton").onclick = (e) => {
+  showSkeleton = !showSkeleton;
+  e.target.textContent = "骨骼 " + (showSkeleton ? "开" : "关");
+};
+
+async function main() {
+  try {
+    msgEl.textContent = "正在加载手势模型…";
+    await initModel();
+
+    msgEl.textContent = "正在请求摄像头…";
+    await startCamera();
+
+    msgEl.classList.add("hidden");
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    msgEl.textContent =
+      "启动失败：" + e.message +
+      "\n\n请确认：\n1. 用 http://localhost 或 HTTPS 打开（不能 file://）\n2. 已允许摄像头权限\n3. 能访问 jsdelivr 和 googleapis（模型/依赖走 CDN）";
+  }
+}
+
+main();
+</script>
+</body>
+</html>
