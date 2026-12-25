@@ -159,6 +159,20 @@ fragment float4 hp_scene_fragment(
         float ring = exp(-pow((length(p - c) - u.purple.z * 2.2) * 22.0, 2.0));
         energy += purpleLinear * ring * 0.35 * u.gather.y;
     }
+    // CHARGE: red and blue plasma streams spiral inward and feed the purple
+    // core. This gives the charging phase the "two energies being pulled into
+    // one" look instead of only a growing flat disk.
+    if (phase > 1.5 && phase < 2.5) {
+        float2 p = hp_to_width_units(uv, aspect);
+        float2 c = hp_to_width_units(u.purple.xy, aspect);
+        float2 d = p - c;
+        float r = max(0.0001, length(d));
+        float angle = atan2(d.y, d.x);
+        float armBlue = pow(max(0.0, sin(angle * 3.0 - r * 21.0 - time * 8.5)), 7.0);
+        float armRed = pow(max(0.0, sin(angle * 3.0 + 1.9 + r * 19.0 + time * 7.3)), 8.0);
+        float feed = exp(-r * 4.3) * smoothstep(0.0, 0.035, r) * saturate(u.gather.y * 2.4);
+        energy += (blueLinear * armBlue + redLinear * armRed) * feed * 1.7;
+    }
 
     // FLIGHT: speed lines trailing behind the orb along the palm velocity.
     if (phase > 3.5 && phase < 4.5) {
@@ -207,7 +221,12 @@ fragment float4 hp_scene_fragment(
             energy += mix(purpleLinear, float3(1.0), 0.40) * ring * (0.85 - 0.25 * float(i)) * saturate(u.gather.w);
         }
         float afterglow = exp(-max(0.0, impactAge - 0.12) * 5.0) * (1.0 - saturate(impactAge / 1.05));
-        energy += purpleLinear * afterglow * 0.14 * saturate(u.gather.w);
+        energy += purpleLinear * afterglow * 0.24 * saturate(u.gather.w);
+        // A slow, noisy violet cloud lingers after the spherical blast fades.
+        float cloudNoise = hp_fbm(d * 8.0 + float2(time * 0.65, -time * 0.42));
+        float cloud = smoothstep(0.06, 0.5, dist) * exp(-dist * 2.0) * (0.25 + 0.75 * cloudNoise);
+        cloud *= exp(-impactAge * 2.2) * saturate(u.gather.w);
+        energy += mix(purpleLinear, float3(0.45, 0.08, 1.0), 0.36) * cloud * 0.95;
         // The fast collision front tears outward past the slower shock rings.
         float frontRadius = 0.045 + 1.42 * impactAge;
         float shock = exp(-pow((dist - frontRadius) / 0.055, 2.0)) * exp(-impactAge * 1.85);
@@ -219,6 +238,13 @@ fragment float4 hp_scene_fragment(
             + 0.55 * pow(max(0.0, sin(angle * 17.0 - bend * 0.7)), 46.0);
         float fissure = spokes * exp(-dist * 4.2) * smoothstep(0.015, 0.22, dist) * exp(-impactAge * 3.0);
         energy += mix(purpleLinear, float3(1.0), 0.62) * fissure * 1.15 * saturate(u.gather.w);
+        // Jagged electric ring branching around the expanding blast front.
+        float arcRadius = 0.12 + 0.95 * impactAge
+            + 0.040 * sin(angle * 11.0 + time * 9.0)
+            + 0.022 * sin(angle * 23.0 - time * 12.0);
+        float arc = exp(-pow((dist - arcRadius) / 0.015, 2.0));
+        float arcGate = smoothstep(0.42, 0.66, hp_noise(float2(angle * 3.4 + 5.0, impactAge * 4.0)));
+        energy += mix(purpleLinear, float3(1.0), 0.78) * arc * arcGate * 1.8 * exp(-impactAge * 1.45) * saturate(u.gather.w);
     }
 
     energy *= u.color.a;
@@ -300,6 +326,7 @@ fragment float4 hp_composite_fragment(
     // displacement field (not a flat overlay), so the room and hands visibly
     // wobble as the shock passes.
     float impactAge = u.feedback.z;
+    float impactShade = 0.0;
     if (impactAge >= 0.0 && impactAge < 1.05) {
         float2 d = uv - u.purple.xy;
         float2 dw = float2(d.x, d.y / aspect);
@@ -312,6 +339,7 @@ fragment float4 hp_composite_fragment(
         float fade = exp(-impactAge * 1.7) * saturate(u.gather.w);
         float2 offsetUV = float2(dirW.x, dirW.y * aspect);
         distortion -= offsetUV * (band * 0.020 + tail * 0.010) * fade;
+        impactShade = exp(-pow((r - front) / 0.19, 2.0)) * fade;
     }
     float2 suv = clamp(uv + distortion, float2(0.001), float2(0.999));
 
@@ -336,6 +364,10 @@ fragment float4 hp_composite_fragment(
         color = sum / 6.0;
     }
 
+    // The shock front also compresses light: a dark violet ring sweeps outward
+    // around the collision, as if space itself is being folded inward.
+    color *= (1.0 - 0.44 * saturate(impactShade));
+
     if (u.post.x > 0.0001) {
         color += bloom.sample(texSampler, uv).rgb * u.post.x;
     }
@@ -348,7 +380,8 @@ fragment float4 hp_composite_fragment(
     // Release / impact white flash (kept additive so it never washes the whole
     // frame for more than the specified decay).
     float flash = saturate(u.feedback.x);
-    color = mix(color, float3(1.0), flash * 0.92);
+    float3 flashColor = mix(float3(1.0), float3(0.88, 0.46, 1.0), (phase > 2.5 && phase < 3.5) ? 0.68 : 0.28);
+    color = mix(color, flashColor, flash * 0.94);
 
     return float4(saturate(color), 1.0);
 }
