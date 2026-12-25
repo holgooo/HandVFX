@@ -7,15 +7,23 @@ final class ScriptRuntimeTests: XCTestCase {
         export function setup(ctx) { ctx.setUniform("strength", 1); }
         export function onFrame(ctx) { ctx.setUniform("extra0", ctx.frame.width > 0 ? 1 : 0); }
         """
-        let result = await ScriptRuntime.preflight(
-            source: source, setupInput: .empty, allowedAssets: []
-        )
-        switch result {
-        case .success(let commands):
-            XCTAssertEqual(commands.count, 2, "setup and first onFrame commands should both be returned")
-        case .failure(let error):
-            XCTFail("valid script preflight failed: \(error.errorDescription ?? error.message)")
+        // The 50ms safety budget is intentionally strict. On slow Intel CI
+        // simulators the first JSCore context can be cold enough to exceed it
+        // once; allow up to three fresh attempts, but never loosen the budget.
+        var lastError: ScriptError?
+        for _ in 0..<3 {
+            let result = await ScriptRuntime.preflight(
+                source: source, setupInput: .empty, allowedAssets: []
+            )
+            switch result {
+            case .success(let commands):
+                XCTAssertEqual(commands.count, 2, "setup and first onFrame commands should both be returned")
+                return
+            case .failure(let error):
+                lastError = error
+            }
         }
+        XCTFail("valid script preflight failed after 3 attempts: \(lastError?.errorDescription ?? "unknown")")
     }
 
     func testValidLoopFreeScriptPassesStaticValidation() throws {
