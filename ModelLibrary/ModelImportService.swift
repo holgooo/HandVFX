@@ -89,12 +89,16 @@ enum ModelImportService {
             if ext == "usdz" {
                 try fileManager.copyItem(at: inputCopy, to: outputURL)
             } else {
-                let asset = MDLAsset(url: inputCopy)
-                asset.loadTextures()
-                guard MDLAsset.canExportFileExtension("usdz") else {
-                    throw ModelImportFailure.conversionFailed("系统不支持导出 USDZ")
+                if #available(iOS 18.0, *) {
+                    MDLUtility.convert(toUSDZ: inputCopy, writeTo: outputURL)
+                } else {
+                    let asset = MDLAsset(url: inputCopy)
+                    asset.loadTextures()
+                    guard MDLAsset.canExportFileExtension("usdz") else {
+                        throw ModelImportFailure.conversionFailed("此系统版本需要 iOS 18 或更高版本才能转换为 USDZ")
+                    }
+                    try asset.export(to: outputURL)
                 }
-                try asset.export(to: outputURL)
             }
         } catch let failure as ModelImportFailure {
             throw failure
