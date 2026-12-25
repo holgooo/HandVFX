@@ -9,6 +9,7 @@ import simd
 /// Owns the ARView, ARSession, RealityKit scene and the hand-driven placement.
 /// M3 MVP: model follows a Vision palm point, places only on a detected
 /// horizontal plane, grows with ease-out-back, and resets after the 3s lock.
+@MainActor
 final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate {
     let arView: ARView
     let modelName: String
@@ -134,7 +135,11 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     // MARK: - Per-frame processing
 
-    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        MainActor.assumeIsolated { self.handleFrame(frame) }
+    }
+
+    private func handleFrame(_ frame: ARFrame) {
         latestFrame = frame
         let now = frame.timestamp
 
@@ -177,7 +182,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             let viewSize = arView.bounds.size
             handQueue.async { [weak self] in
                 let observation = Self.detectHand(in: pixelBuffer)
-                DispatchQueue.main.async { [weak self] in
+                Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.handBusy = false
                     if let observation {
@@ -190,7 +195,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         }
     }
 
-    private static func detectHand(in pixelBuffer: CVPixelBuffer) -> VNHumanHandPoseObservation? {
+    nonisolated private static func detectHand(in pixelBuffer: CVPixelBuffer) -> VNHumanHandPoseObservation? {
         let request = VNDetectHumanHandPoseRequest()
         request.maximumHandCount = 1
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .right, options: [:])
@@ -252,16 +257,14 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     }
 
     private func raycastSurface(at viewPoint: CGPoint) -> (point: SIMD3<Float>, distance: Float)? {
-        MainActor.assumeIsolated {
-            let results = self.arView.raycast(
-                from: viewPoint, allowing: .existingPlaneGeometry, alignment: .horizontal
-            )
-            guard let hit = results.first else { return nil }
-            let t = hit.worldTransform.columns.3
-            let point = SIMD3<Float>(t.x, t.y, t.z)
-            let camera = self.arView.cameraTransform.translation
-            return (point, simd_distance(camera, point))
-        }
+        let results = arView.raycast(
+            from: viewPoint, allowing: .existingPlaneGeometry, alignment: .horizontal
+        )
+        guard let hit = results.first else { return nil }
+        let t = hit.worldTransform.columns.3
+        let point = SIMD3<Float>(t.x, t.y, t.z)
+        let camera = arView.cameraTransform.translation
+        return (point, simd_distance(camera, point))
     }
 
     // MARK: - Actions
@@ -370,7 +373,9 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     // MARK: - ARSessionDelegate error handling
 
-    func session(_ session: ARSession, didFailWithError error: Error) {
-        errorText = "AR 会话失败：\(error.localizedDescription)"
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.errorText = "AR 会话失败：\(error.localizedDescription)"
+        }
     }
 }
