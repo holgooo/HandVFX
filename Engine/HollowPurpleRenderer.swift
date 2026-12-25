@@ -269,7 +269,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         u.gather = SIMD4<Float>(state.gatherProgress, state.charge, state.flightProgress, state.impactStrength)
         u.trail = SIMD4<Float>(state.flightDirection.x, state.flightDirection.y, state.releaseAge, state.flightProgress)
         u.feedback = SIMD4<Float>(state.flash, state.shakePixels, state.impactAge, 0)
-        let glow = state.glow ? 1.0 : 0.0
+        let glow: Float = state.glow ? 1 : 0
         let energyPhase = state.phase != .idle
         u.post = SIMD4<Float>(
             glow * (energyPhase ? 0.95 : 0),

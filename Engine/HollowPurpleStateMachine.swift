@@ -576,8 +576,9 @@ final class HollowPurpleStateMachine {
             charge: lastCharge, releaseAge: releaseAge, flightProgress: k,
             flightCenter: flightCenter(at: now), flightRadius: radiusPx / HollowPurpleConfig.referenceWidth,
             flightDirection: flightDirection, impactAge: impactAge, impactStrength: impactStrength,
-            shakePixels: shake, flash: flash, particles: particles
-            , strength: min(2, max(0, strength)), glow: glow, purpleColor: purpleColor
+            shakePixels: shake, flash: flash,
+            strength: min(2, max(0, strength)), glow: glow, purpleColor: purpleColor,
+            particles: particles
         )
     }
 }
