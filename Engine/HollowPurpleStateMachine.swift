@@ -17,7 +17,7 @@ enum HollowPurpleConfig {
     static let gatherExitDistance: Float = 0.24
     static let releaseDistance: Float = 0.32
     static let gatherConvergeStart: Float = 0.30
-    static let gatherRadiusStartPx: Float = 40
+    static let gatherRadiusStartPx: Float = 80
     static let gatherRadiusReadyPx: Float = 80
     static let gatherRadiusFusedPx: Float = 160
     static let gatherConfirm: Double = 0.12
@@ -25,6 +25,9 @@ enum HollowPurpleConfig {
     static let chargeDuration: Double = 1.20
     static let releaseDuration: Double = 0.15
     static let flightDuration: Double = 0.55
+    static let flightShrink: Float = 0.78
+    static let flightDropW: Float = 0.11
+    static let flightArcW: Float = 0.028
     static let impactDuration: Double = 0.80
     static let cooldownDuration: Double = 1.00
     static let lostCancel: Double = 0.50
@@ -163,6 +166,7 @@ final class HollowPurpleStateMachine {
     private var releaseCharge: Float = 0
     private var flightOrigin = SIMD2<Float>(0.5, 0.5)
     private var flightDirection = SIMD2<Float>(0, -1)
+    private var flightRangeW: Float = 0.82
     private var impactCenter = SIMD2<Float>(0.5, 0.5)
     private var resolvedAspect: Float = 9.0 / 16.0
     private var shake: Float = 0
@@ -218,6 +222,7 @@ final class HollowPurpleStateMachine {
         chargeStartTipDistance = 0
         lastOrbMid = SIMD2<Float>(0.5, 0.5)
         impactCenter = SIMD2<Float>(0.5, 0.5)
+        flightRangeW = 0.82
         gatherElapsed = 0
         chargeElapsed = 0
         releaseCharge = 0
@@ -420,10 +425,8 @@ final class HollowPurpleStateMachine {
                 phaseStartedAt = now
             }
         case .flight:
-            let center = flightCenter(at: now)
-            let boundaryHit = center.x < 0.05 || center.x > 0.95 || center.y < 0.05 || center.y > 0.95
-            if now - releaseStartedAt - HollowPurpleConfig.releaseDuration >= HollowPurpleConfig.flightDuration || boundaryHit {
-                beginImpact(at: now, center: center)
+            if now - releaseStartedAt - HollowPurpleConfig.releaseDuration >= HollowPurpleConfig.flightDuration {
+                beginImpact(at: now, center: flightCenter(at: now))
             }
         case .impact:
             if now - impactStartedAt >= HollowPurpleConfig.impactDuration {
@@ -557,6 +560,22 @@ final class HollowPurpleStateMachine {
             let m = max(0.0001, hpLength(dx, dy))
             flightDirection = SIMD2(dx / m, dy / m)
         }
+        // Clamp the visible throw range to the frame margins so the projectile
+        // finishes its path inside the camera view instead of vanishing off it.
+        var limit: Float = 0.82
+        let maxX: Float = 0.94, minX: Float = 0.06, maxY: Float = 0.93, minY: Float = 0.07
+        if flightDirection.x > 0.0001 {
+            limit = min(limit, (maxX - mid.x) / flightDirection.x)
+        } else if flightDirection.x < -0.0001 {
+            limit = min(limit, (mid.x - minX) / -flightDirection.x)
+        }
+        let dyPerWidth = flightDirection.y * resolvedAspect
+        if dyPerWidth > 0.0001 {
+            limit = min(limit, (maxY - mid.y) / dyPerWidth)
+        } else if dyPerWidth < -0.0001 {
+            limit = min(limit, (mid.y - minY) / -dyPerWidth)
+        }
+        flightRangeW = max(0.16, min(0.82, limit))
         flash = 0.6
         shake = 20
         spawnBurst(origin: mid, count: 200, speedLow: 0.25, speedHigh: 1.3, lifeLow: 0.25, lifeHigh: 0.75, sizeLow: 0.003, sizeHigh: 0.012, palette: [HollowPurpleConfig.hotWhite, HollowPurpleConfig.purple, HollowPurpleConfig.blueTint], gravity: 0, drag: 0.93)
@@ -583,11 +602,17 @@ final class HollowPurpleStateMachine {
     private func flightCenter(at now: Double) -> SIMD2<Float> {
         let flightTime = max(0, now - releaseStartedAt - HollowPurpleConfig.releaseDuration)
         let k = Float(min(1, flightTime / HollowPurpleConfig.flightDuration))
-        let travel = 0.82 * k * k
-        return SIMD2(
-            flightOrigin.x + flightDirection.x * travel,
-            flightOrigin.y + flightDirection.y * travel * resolvedAspect
-        )
+        // Thrown along a curved, decelerating ballistic path: fast at launch,
+        // then gravity pulls it down while a small lateral arc gives it a clear
+        // readable trajectory instead of a straight line.
+        let forward = flightRangeW * (1 - hpPow(1 - k, 1.35))
+        let sideSign: Float = flightDirection.x >= 0 ? 1 : -1
+        let side = sin(Float.pi * k) * HollowPurpleConfig.flightArcW * sideSign
+        let perp = SIMD2<Float>(-flightDirection.y, flightDirection.x)
+        let drop = k * k * HollowPurpleConfig.flightDropW
+        let x = flightOrigin.x + flightDirection.x * forward + perp.x * side
+        let y = flightOrigin.y + flightDirection.y * forward * resolvedAspect + perp.y * side * resolvedAspect + drop * resolvedAspect
+        return SIMD2<Float>(min(0.96, max(0.04, x)), min(0.96, max(0.04, y)))
     }
 
     private func updateParticles(dt: Double) {
@@ -658,7 +683,9 @@ final class HollowPurpleStateMachine {
             ? Float(min(1, max(0, now - releaseStartedAt - HollowPurpleConfig.releaseDuration) / HollowPurpleConfig.flightDuration))
             : 0
         let r0 = 16 + 74 * releaseCharge
-        let radiusPx = r0 * (1 + k * k * 26)
+        // Throwing away from the camera makes the orb recede: its apparent
+        // radius shrinks monotonically along the flight instead of zooming out.
+        let radiusPx = r0 * (1 - HollowPurpleConfig.flightShrink * k)
         let releaseAge = Float(max(0, now - releaseStartedAt))
         let impactAge = phase == .impact || phase == .cooldown ? Float(max(0, now - impactStartedAt)) : 0
         return HollowPurpleRenderState(

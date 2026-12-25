@@ -251,7 +251,12 @@ fragment float4 hp_scene_fragment(
     energy *= u.color.a;
     coverage = saturate(coverage * saturate(u.color.a));
     cameraColor *= (1.0 - 0.94 * coverage);
-    return float4(cameraColor + energy, 1.0);
+    // Camera frames are already display-referred. Tone-map ONLY the added
+    // energy, then add it back to the untouched camera pixels. This removes the
+    // implicit global grading/filter that the old whole-frame tone map applied.
+    float3 exposed = float3(1.0) - exp(-max(energy, float3(0.0)) * 1.12);
+    float3 energyDisplay = pow(max(exposed, float3(0.0)), float3(1.0 / 2.2));
+    return float4(saturate(cameraColor + energyDisplay), 1.0);
 }
 
 fragment float4 hp_downsample_fragment(
@@ -301,11 +306,39 @@ fragment float4 hp_blur_v_fragment(
     return float4(sum / 7.72, 1.0);
 }
 
+// Screen-space approximation of bounce light: nearby room/hand pixels pick up
+// the orb's colour, and already bright surfaces receive a stronger specular
+// tint. This is not ray-traced reflection, but it makes the energy feel
+// embedded in the camera's real lighting instead of pasted on top.
+static inline float3 hp_light_wrap(
+    texture2d<float> camera, sampler texSampler, float2 uv, float aspect,
+    float2 center, float radius, float3 tint, float intensity
+) {
+    if (radius < 0.0005 || intensity < 0.001) return float3(0.0);
+    float2 d = hp_to_width_units(uv, aspect) - hp_to_width_units(center, aspect);
+    float rr = length(d) / radius;
+    if (rr > 4.2) return float3(0.0);
+    float falloff = exp(-max(0.0, rr - 0.65) * 1.50) * intensity;
+    float2 px = float2(0.0035, 0.0035);
+    float3 env = (
+        camera.sample(texSampler, clamp(uv + float2(px.x, 0.0), float2(0.001), float2(0.999))).rgb +
+        camera.sample(texSampler, clamp(uv - float2(px.x, 0.0), float2(0.001), float2(0.999))).rgb +
+        camera.sample(texSampler, clamp(uv + float2(0.0, px.y), float2(0.001), float2(0.999))).rgb +
+        camera.sample(texSampler, clamp(uv - float2(0.0, px.y), float2(0.001), float2(0.999))).rgb
+    ) * 0.25;
+    float lum = dot(env, float3(0.299, 0.587, 0.114));
+    float specular = smoothstep(0.28, 0.92, lum);
+    float3 bounce = env * tint * (0.14 + 0.85 * specular * specular) * falloff;
+    float3 glow = tint * (0.085 + 0.12 * specular) * falloff;
+    return bounce + glow;
+}
+
 fragment float4 hp_composite_fragment(
     HPVertexOut in [[stage_in]],
     constant HPUniforms& u [[buffer(0)]],
     texture2d<float> scene [[texture(0)]],
     texture2d<float> bloom [[texture(1)]],
+    texture2d<float> camera [[texture(2)]],
     sampler texSampler [[sampler(0)]]
 ) {
     float2 uv = clamp(in.uv, float2(0.001), float2(0.999));
@@ -365,6 +398,15 @@ fragment float4 hp_composite_fragment(
         color = sum / 6.0;
     }
 
+    // Approximate light spill / specular bounce from each active orb onto the
+    // surrounding real camera image. Blue and red use their display-referred
+    // reference colours; the purple orb follows the effect colour parameter.
+    float3 blueTint = float3(70.0 / 255.0, 150.0 / 255.0, 1.0);
+    float3 redTint = float3(1.0, 70.0 / 255.0, 90.0 / 255.0);
+    color += hp_light_wrap(camera, texSampler, uv, aspect, u.left.xy, u.left.z, blueTint, saturate(u.left.w));
+    color += hp_light_wrap(camera, texSampler, uv, aspect, u.right.xy, u.right.z, redTint, saturate(u.right.w));
+    color += hp_light_wrap(camera, texSampler, uv, aspect, u.purple.xy, u.purple.z, u.color.rgb, saturate(u.purple.w));
+
     // The shock front also compresses light: a dark violet ring sweeps outward
     // around the collision, as if space itself is being folded inward.
     color *= (1.0 - 0.44 * saturate(impactShade));
@@ -373,10 +415,9 @@ fragment float4 hp_composite_fragment(
         color += bloom.sample(texSampler, uv).rgb * u.post.x;
     }
 
-    // Exposure + filmic shoulder + display gamma.
+    // No global grading / exposure filter here: scene camera pixels are already
+    // display-referred and only the added energy was tone-mapped in scene pass.
     color = max(color, float3(0.0));
-    color = float3(1.0) - exp(-color * 1.12);
-    color = pow(max(color, float3(0.0)), float3(1.0 / 2.2));
 
     // Release / impact white flash (kept additive so it never washes the whole
     // frame for more than the specified decay).

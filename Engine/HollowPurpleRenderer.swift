@@ -214,6 +214,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         compositeEncoder.setRenderPipelineState(compositePipeline)
         compositeEncoder.setFragmentTexture(sceneTexture, index: 0)
         compositeEncoder.setFragmentTexture(bloomA, index: 1)
+        compositeEncoder.setFragmentTexture(cameraMapped.0, index: 2)
         compositeEncoder.setFragmentSamplerState(sampler, index: 0)
         compositeEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<HollowShaderUniforms>.stride, index: 0)
         compositeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

@@ -152,11 +152,53 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testGatherOrbSizesAndAlignmentConstants() {
-        XCTAssertGreaterThanOrEqual(HollowPurpleConfig.gatherRadiusStartPx, 36, "Initial orbs must be at least 2× the old 18px")
+        XCTAssertGreaterThanOrEqual(HollowPurpleConfig.gatherRadiusStartPx, 72, "Initial orbs doubled again from the previous 40px")
         XCTAssertEqual(HollowPurpleConfig.gatherRadiusFusedPx, HollowPurpleConfig.gatherRadiusReadyPx * 2)
         XCTAssertEqual(HollowPurpleConfig.gatherRadiusFusedPx, 160)
         XCTAssertLessThanOrEqual(HollowPurpleConfig.gatherConvergeStart, 0.30)
         XCTAssertGreaterThan(HollowPurpleConfig.gatherConvergeStart, HollowPurpleConfig.gatherDistance)
+    }
+
+    func testThrownOrbShrinksAlongItsFlightPath() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let both = pair(blueTip: 0.44, redTip: 0.56)
+        let separated = pair(blueTip: 0.16, redTip: 0.84)
+        while machine.phase != .charge && time < 4 {
+            time += 0.02
+            machine.update(hands: both, at: time, aspect: aspect)
+        }
+        for _ in 0..<20 { time += 0.02; machine.update(hands: both, at: time, aspect: aspect) }
+        var releaseRadius: Float = 0
+        for _ in 0..<60 {
+            time += 0.02
+            let state = machine.update(hands: separated, at: time, aspect: aspect)
+            if state.phase == .release { releaseRadius = state.flightRadius }
+            if state.phase == .flight || state.phase == .impact { break }
+        }
+        var radii: [Float] = []
+        var centers: [SIMD2<Float>] = []
+        for _ in 0..<70 {
+            time += 0.02
+            let state = machine.update(hands: separated, at: time, aspect: aspect)
+            if state.phase == .flight {
+                radii.append(state.flightRadius)
+                centers.append(state.flightCenter)
+            }
+            if state.phase == .impact { break }
+        }
+        XCTAssertGreaterThan(releaseRadius, 0)
+        XCTAssertGreaterThan(radii.count, 4)
+        XCTAssertLessThan(radii.last!, radii.first!, "The thrown orb must get smaller while receding")
+        XCTAssertLessThan(radii.last!, releaseRadius * 0.5, "At the end of flight the orb should be visibly smaller")
+        XCTAssertNotEqual(centers.first, centers.last)
+        // A curved drop means the y midpoint is not on the straight chord.
+        if centers.count > 4 {
+            let a = centers.first!, b = centers.last!
+            let mid = centers[centers.count / 2]
+            let chordY = (a.y + b.y) * 0.5
+            XCTAssertGreaterThan(abs(mid.y - chordY), 0.0005, "Flight should follow a curved ballistic path")
+        }
     }
 
     /// Builds a compact 21-point hand whose palm average and index tip are known.
