@@ -2,6 +2,22 @@ import XCTest
 @testable import HandVFX
 
 final class ScriptRuntimeTests: XCTestCase {
+    func testPreflightRunsSetupAndFrameThroughTheRealHarness() async throws {
+        let source = """
+        export function setup(ctx) { ctx.setUniform("strength", 1); }
+        export function onFrame(ctx) { ctx.setUniform("extra0", ctx.frame.width > 0 ? 1 : 0); }
+        """
+        let result = await ScriptRuntime.preflight(
+            source: source, setupInput: .empty, allowedAssets: []
+        )
+        switch result {
+        case .success(let commands):
+            XCTAssertEqual(commands.count, 2, "setup and first onFrame commands should both be returned")
+        case .failure(let error):
+            XCTFail("valid script preflight failed: \(error.errorDescription ?? error.message)")
+        }
+    }
+
     func testValidLoopFreeScriptPassesStaticValidation() throws {
         let source = """
         export function setup(ctx) {

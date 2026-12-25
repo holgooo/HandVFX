@@ -44,6 +44,7 @@ final class ScriptRuntime: @unchecked Sendable {
     private var activeAssets: Set<String> = []
 
     private var inFlightToken: UUID?
+    private var executingToken: UUID?
     private var faultedGenerations = Set<UUID>()
     private var activeLoadToken: UUID?
     private var timedOutLoadTokens = Set<UUID>()
@@ -139,6 +140,7 @@ final class ScriptRuntime: @unchecked Sendable {
         activeContext = nil
         activeAssets = []
         inFlightToken = nil
+        executingToken = nil
         activeLoadToken = nil
         lastFrameTime = nil
         lock.unlock()
@@ -153,10 +155,6 @@ final class ScriptRuntime: @unchecked Sendable {
         }
         inFlightToken = token
         lock.unlock()
-
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + Self.frameBudgetSeconds) { [weak self] in
-            self?.frameWatchdog(generation: generation, token: token)
-        }
         queue.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
@@ -172,7 +170,13 @@ final class ScriptRuntime: @unchecked Sendable {
             }
             let result = Self.runFrame(
                 context: context, frame: frame, generation: generation,
-                allowedAssets: assets
+                allowedAssets: assets,
+                beforeExecution: { [weak self] in
+                    self?.beginFrameExecution(generation: generation, token: token)
+                },
+                afterExecution: { [weak self] in
+                    self?.endFrameExecution(token: token)
+                }
             )
             self.lock.lock()
             if self.inFlightToken == token {
@@ -249,9 +253,29 @@ final class ScriptRuntime: @unchecked Sendable {
         return activeAssets
     }
 
+    private func beginFrameExecution(generation: UUID, token: UUID) {
+        lock.lock()
+        let armed = executingToken == nil && inFlightToken == token &&
+            activeGeneration == generation && !faultedGenerations.contains(generation)
+        if armed { executingToken = token }
+        lock.unlock()
+        guard armed else { return }
+        // Start the watchdog only when user JavaScript is actually executing,
+        // not while the frame is queued or while host JSON is being processed.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + Self.frameBudgetSeconds) { [weak self] in
+            self?.frameWatchdog(generation: generation, token: token)
+        }
+    }
+
+    private func endFrameExecution(token: UUID) {
+        lock.lock()
+        if executingToken == token { executingToken = nil }
+        lock.unlock()
+    }
+
     private func frameWatchdog(generation: UUID, token: UUID) {
         lock.lock()
-        let stillRunning = inFlightToken == token && activeGeneration == generation
+        let stillRunning = executingToken == token && activeGeneration == generation
         let already = faultedGenerations.contains(generation)
         if stillRunning, !already {
             faultedGenerations.insert(generation)
@@ -280,20 +304,18 @@ final class ScriptRuntime: @unchecked Sendable {
     }
 
     private static func runFrame(
-        context: JSContext?, frame: ScriptFrameInput, generation: UUID, allowedAssets: Set<String>
+        context: JSContext?, frame: ScriptFrameInput, generation: UUID, allowedAssets: Set<String>,
+        beforeExecution: (() -> Void)? = nil, afterExecution: (() -> Void)? = nil
     ) -> Result<[ScriptCommand], ScriptError> {
         guard let context else {
             return .failure(ScriptError(kind: .runtime, message: "脚本上下文尚未加载"))
         }
         do {
             let prepared = PreparedContext(context: context)
-            let start = DispatchTime.now().uptimeNanoseconds
-            let result = try prepared.callFunction("__hf_frame", json: frame, allowedAssets: allowedAssets)
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
-            if elapsed > frameBudgetSeconds {
-                return .failure(ScriptError(kind: .timeout, message: "onFrame 超过 4ms 安全预算，已丢弃结果"))
-            }
-            return .success(result)
+            return .success(try prepared.callFunction(
+                "__hf_frame", json: frame, allowedAssets: allowedAssets,
+                beforeExecution: beforeExecution, afterExecution: afterExecution
+            ))
         } catch {
             return .failure((error as? ScriptError) ?? ScriptError(kind: .runtime, message: error.localizedDescription))
         }
@@ -343,20 +365,24 @@ final class ScriptRuntime: @unchecked Sendable {
         ctx.playSound = function (path) { queue.push({ op: 'sound', path: path }); };
         return ctx;
       }
-      root.__hf_setup = function (json) {
+      var activeCtx = null;
+      root.__hf_prepare = function (json) {
         queue.length = 0;
-        var ctx = makeCtx(json);
-        setup(ctx);
-        return JSON.stringify(queue);
+        activeCtx = makeCtx(json);
       };
-      root.__hf_frame = function (json) {
-        queue.length = 0;
-        var ctx = makeCtx(json);
-        onFrame(ctx);
-        return JSON.stringify(queue);
+      root.__hf_setup = function () {
+        setup(activeCtx);
+      };
+      root.__hf_collect = function () {
+        var output = JSON.stringify(queue);
+        activeCtx = null;
+        return output;
       };
       root.__hf_check = function () {
         return typeof setup === 'function' && typeof onFrame === 'function';
+      };
+      root.__hf_frame = function () {
+        onFrame(activeCtx);
       };
     })(globalThis);
     """
@@ -456,8 +482,13 @@ final class ScriptRuntime: @unchecked Sendable {
             return try callFunction("__hf_setup", json: initialInput, allowedAssets: allowedAssets)
         }
 
-        func callFunction(_ name: String, json: ScriptFrameInput, allowedAssets: Set<String>) throws -> [ScriptCommand] {
-            guard let function = context.objectForKeyedSubscript(name), !function.isUndefined else {
+        func callFunction(
+            _ name: String, json: ScriptFrameInput, allowedAssets: Set<String>,
+            beforeExecution: (() -> Void)? = nil, afterExecution: (() -> Void)? = nil
+        ) throws -> [ScriptCommand] {
+            guard let prepare = context.objectForKeyedSubscript("__hf_prepare"), !prepare.isUndefined,
+                  let function = context.objectForKeyedSubscript(name), !function.isUndefined,
+                  let collect = context.objectForKeyedSubscript("__hf_collect"), !collect.isUndefined else {
                 throw ScriptError(kind: .syntax, message: "脚本入口缺失：\(name)")
             }
             let encoder = JSONEncoder()
@@ -466,8 +497,18 @@ final class ScriptRuntime: @unchecked Sendable {
                 throw ScriptError(kind: .runtime, message: "无法编码帧数据")
             }
             context.exception = nil
+            // JSON parsing and construction of ctx, plus collecting/validating
+            // commands, are host/harness overhead outside the user onFrame
+            // budget. Only the synchronous call of the user entry is measured.
+            _ = prepare.call(withArguments: [jsonString])
+            if let exception = context.exception {
+                throw Self.map(exception)
+            }
+            context.exception = nil
+            beforeExecution?()
             let start = DispatchTime.now().uptimeNanoseconds
-            let value = function.call(withArguments: [jsonString])
+            let value = function.call(withArguments: [])
+            afterExecution?()
             if let exception = context.exception {
                 throw Self.map(exception)
             }
@@ -478,7 +519,9 @@ final class ScriptRuntime: @unchecked Sendable {
             if name == "__hf_frame", elapsed > ScriptRuntime.frameBudgetSeconds {
                 throw ScriptError(kind: .timeout, message: "onFrame 超过 4ms 安全预算，已丢弃结果")
             }
-            guard let output = value?.toString(), let data = output.data(using: .utf8) else {
+            _ = value
+            guard let output = context.objectForKeyedSubscript("__hf_collect")?.call(withArguments: [])?.toString(),
+                  let data = output.data(using: .utf8) else {
                 throw ScriptError(kind: .runtime, message: "脚本没有返回命令队列")
             }
             do {
