@@ -144,8 +144,8 @@ final class HollowPurpleStateMachine {
     private var shake: Float = 0
     private var flash: Float = 0
     private var impactStrength: Float = 0
-    private var leftFilter: (x: OneEuroFilter, y: OneEuroFilter, sx: OneEuroFilter, sy: OneEuroFilter, size: OneEuroFilter) = Self.makeFilter()
-    private var rightFilter: (x: OneEuroFilter, y: OneEuroFilter, sx: OneEuroFilter, sy: OneEuroFilter, size: OneEuroFilter) = Self.makeFilter()
+    private var leftFilter: (x: OneEuroFilter, y: OneEuroFilter, sx: OneEuroFilter, sy: OneEuroFilter, size: OneEuroFilter) = HollowPurpleStateMachine.makeFilter()
+    private var rightFilter: (x: OneEuroFilter, y: OneEuroFilter, sx: OneEuroFilter, sy: OneEuroFilter, size: OneEuroFilter) = HollowPurpleStateMachine.makeFilter()
     private var leftTarget: HollowHand?
     private var rightTarget: HollowHand?
     private var previousFilteredLeft: HollowHand?
@@ -157,7 +157,7 @@ final class HollowPurpleStateMachine {
     private var gatherAccumulator: Float = 0
     private var chargeAccumulator: Float = 0
     private(set) var particles: [HollowParticle] = []
-    private(set) var smoothedHands: [HollowHand] = []
+    private var smoothedHands: [HollowHand] = []
     private(set) var lastTipDistance: Float = -1
     private(set) var lastPalmSize: Float = -1
     private(set) var lastPalmSpeed: Float = 0
