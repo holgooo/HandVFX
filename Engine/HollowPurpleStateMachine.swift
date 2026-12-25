@@ -34,6 +34,10 @@ enum HollowPurpleConfig {
     static let pushSpeed: Float = 1.20
     static let palmGrowth: Float = 0.10
     static let palmGrowthWindow: Double = 0.10
+    static let singleFuseFactor: Float = 0.55
+    static let singleExitFactor: Float = 0.78
+    static let singleConvergeStartFactor: Float = 1.40
+    static let singleReleaseFactor: Float = 1.05
     static let referenceWidth: Float = 1280
     static let maxParticles = 1500
     static let gatherBlue = SIMD4<Float>(70.0 / 255, 150.0 / 255, 1, 1)
@@ -143,6 +147,9 @@ private struct OneEuroFilter {
 /// depend on Metal or UIKit so its state machine can be unit-tested with
 /// synthetic 21-point hands.
 final class HollowPurpleStateMachine {
+    /// true: one physical hand drives both orbs (index = blue, thumb = red).
+    /// false: legacy two-hand mode, kept for regression tests/optional use.
+    let singleHandMode: Bool
     private(set) var phase: HollowPurplePhase = .idle
     private(set) var phaseStartedAt = 0.0
     private(set) var releaseStartedAt = 0.0
@@ -194,6 +201,10 @@ final class HollowPurpleStateMachine {
     var strength: Float = 1
     var glow: Bool = true
     var purpleColor = HollowPurpleConfig.purple
+
+    init(singleHandMode: Bool = true) {
+        self.singleHandMode = singleHandMode
+    }
 
     private static func makeFilter() -> (x: OneEuroFilter, y: OneEuroFilter, sx: OneEuroFilter, sy: OneEuroFilter, size: OneEuroFilter) {
         (
@@ -308,7 +319,7 @@ final class HollowPurpleStateMachine {
             lastOrbMid = mid
             lastTipDistance = tipDistance
             lastPalmSize = palmSize
-            lastPalmSpeed = (leftSpeed + rightSpeed) * 0.5
+            lastPalmSpeed = singleHandMode ? leftSpeed : (leftSpeed + rightSpeed) * 0.5
             speed = lastPalmSpeed
             sizeHistory.append((now, palmSize))
             while let first = sizeHistory.first, now - first.time > 0.35 { sizeHistory.removeFirst() }
@@ -325,7 +336,19 @@ final class HollowPurpleStateMachine {
 
         let bothValid = filteredBoth
         if bothValid { lastBothHandsAt = now }
-        let releaseDistance = max(HollowPurpleConfig.releaseDistance, chargeStartTipDistance + 0.12)
+        let handScale = max(0.05, left?.size ?? 0.12)
+        let gatherDistanceUse = singleHandMode
+            ? min(0.11, max(0.045, handScale * HollowPurpleConfig.singleFuseFactor))
+            : HollowPurpleConfig.gatherDistance
+        let gatherExitUse = singleHandMode
+            ? min(0.14, max(gatherDistanceUse + 0.02, handScale * HollowPurpleConfig.singleExitFactor))
+            : HollowPurpleConfig.gatherExitDistance
+        let convergeStartUse = singleHandMode
+            ? min(0.34, max(gatherDistanceUse + 0.05, handScale * HollowPurpleConfig.singleConvergeStartFactor))
+            : HollowPurpleConfig.gatherConvergeStart
+        let releaseDistance = singleHandMode
+            ? max(chargeStartTipDistance + 0.055, gatherDistanceUse * 2.1, handScale * HollowPurpleConfig.singleReleaseFactor)
+            : max(HollowPurpleConfig.releaseDistance, chargeStartTipDistance + 0.12)
         let shouldRelease = tipDistance > releaseDistance ||
             speed > HollowPurpleConfig.pushSpeed || growth > HollowPurpleConfig.palmGrowth
 
@@ -347,8 +370,8 @@ final class HollowPurpleStateMachine {
                     }
                     gatherElapsed += dt
                     redGrowth = Float(min(1, gatherElapsed / HollowPurpleConfig.gatherDuration))
-                    let span = max(0.001, HollowPurpleConfig.gatherConvergeStart - HollowPurpleConfig.gatherDistance)
-                    convergenceProgress = max(0, min(1, (HollowPurpleConfig.gatherConvergeStart - tipDistance) / span))
+                    let span = max(0.001, convergeStartUse - gatherDistanceUse)
+                    convergenceProgress = max(0, min(1, (convergeStartUse - tipDistance) / span))
                     let blueBase = HollowPurpleConfig.gatherRadiusStartPx +
                         (HollowPurpleConfig.gatherRadiusReadyPx - HollowPurpleConfig.gatherRadiusStartPx) * blueGrowth
                     let redBase = HollowPurpleConfig.gatherRadiusStartPx +
@@ -368,9 +391,9 @@ final class HollowPurpleStateMachine {
                         spawnGatherParticle(center: blueCenter, radius: blueRadiusPx, color: HollowPurpleConfig.gatherBlue)
                         spawnGatherParticle(center: redCenter, radius: redRadiusPx, color: HollowPurpleConfig.gatherRed)
                     }
-                    if tipDistance <= HollowPurpleConfig.gatherDistance {
+                    if tipDistance <= gatherDistanceUse {
                         if fusionHoldSince == nil { fusionHoldSince = now }
-                    } else if tipDistance > HollowPurpleConfig.gatherExitDistance {
+                    } else if tipDistance > gatherExitUse {
                         fusionHoldSince = nil
                     }
                     if let fusionHoldSince, now - fusionHoldSince >= HollowPurpleConfig.gatherConfirm {
@@ -478,6 +501,44 @@ final class HollowPurpleStateMachine {
     }
 
     private func makeHands(from hands: [HandObservation]) -> [HollowKeyedHand] {
+        if singleHandMode {
+            // Single-hand mode: exactly one physical hand drives everything.
+            // The index fingertip drives blue; the thumb tip is exposed as a
+            // virtual second "hand" so the existing gather/merge state machine
+            // can keep working with two energy points on one hand.
+            let candidates = hands.sorted { a, b in
+                let ak = a.handedness == "unknown" ? "unknown" : a.handedness
+                let bk = b.handedness == "unknown" ? "unknown" : b.handedness
+                if (ak == firstHandKey) != (bk == firstHandKey) { return ak == firstHandKey }
+                return a.confidence > b.confidence
+            }
+            for hand in candidates {
+                guard hand.points.count >= 21, let primary = makeHand(hand) else { continue }
+                let key = hand.handedness == "unknown" ? "unknown" : hand.handedness
+                var result = [HollowKeyedHand(key: key, hand: primary)]
+                let tip4 = hand.points[4]
+                let tip3 = hand.points[3]
+                let thumb: TrackedPoint?
+                if tip4.confidence > 0.05 {
+                    thumb = tip4
+                } else if tip3.confidence > 0.15 {
+                    thumb = tip3
+                } else {
+                    thumb = nil
+                }
+                if let thumb {
+                    let thumbHand = HollowHand(
+                        palm: SIMD2(Float(thumb.x), Float(thumb.y)),
+                        tip: SIMD2(Float(thumb.x), Float(thumb.y)),
+                        size: primary.size,
+                        confidence: min(Float(hand.confidence), Float(thumb.confidence))
+                    )
+                    result.append(HollowKeyedHand(key: key + "_thumb", hand: thumbHand))
+                }
+                return result
+            }
+            return []
+        }
         var measured: [HollowKeyedHand] = []
         var usedKeys = Set<String>()
         for hand in hands {
@@ -547,7 +608,7 @@ final class HollowPurpleStateMachine {
         // Use average velocity of both palms, but fall back to a straight line
         // from the two-hand midpoint toward the screen centre.
         let prevMid: SIMD2<Float>? = if let l = previousFilteredLeft, let r = previousFilteredRight { (l.tip + r.tip) * 0.5 } else { nil }
-        if let prevMid {
+        if !singleHandMode, let prevMid {
             dx = (mid.x - prevMid.x)
             dy = (mid.y - prevMid.y) / resolvedAspect
         }

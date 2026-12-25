@@ -12,7 +12,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testFirstHandBlueSecondRedThenApproachFusesAndWholeSequenceRuns() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         var lastState: HollowPurpleRenderState?
         var seen: [HollowPurplePhase] = []
@@ -53,7 +53,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testRedAppearsButDoesNotFuseUntilIndexFingersActuallyApproach() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         var state: HollowPurpleRenderState?
         let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
@@ -78,7 +78,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testCanReleaseBeforeChargeCompletes() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         let blueOnly = [hand(center: 0.34, tip: 0.40, side: "left", id: 0)]
         let both = pair(blueTip: 0.44, redTip: 0.56)
@@ -104,7 +104,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testHandLossCancelsChargeButFlightAndImpactFinishWithoutHands() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         let both = pair(blueTip: 0.44, redTip: 0.56)
         let separated = pair(blueTip: 0.16, redTip: 0.84)
@@ -136,7 +136,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testSingleHandOnlyMaintainsBlueGatherAndNeverCharges() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         var seen: [HollowPurplePhase] = []
         let one = [hand(center: 0.5, tip: 0.5, side: "right", id: 0)]
@@ -160,7 +160,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
     }
 
     func testThrownOrbShrinksAlongItsFlightPath() {
-        let machine = HollowPurpleStateMachine()
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         let both = pair(blueTip: 0.44, redTip: 0.56)
         let separated = pair(blueTip: 0.16, redTip: 0.84)
@@ -201,6 +201,57 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         }
     }
 
+    func testSingleHandIndexBlueThumbRedPinchFusesChargeAndOpenReleases() {
+        let machine = HollowPurpleStateMachine() // single-hand mode is the app default
+        var time = 0.0
+        var state: HollowPurpleRenderState?
+        let open = singleHand(indexTip: 0.56, thumbTip: 0.38)
+        let pinched = singleHand(indexTip: 0.56, thumbTip: 0.51)
+        for _ in 0..<15 {
+            time += 0.02
+            state = machine.update(hands: open, at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .gather)
+        XCTAssertEqual(state?.hasSecondHand, true, "One physical hand exposes index and thumb as two energy points")
+        XCTAssertLessThan(state?.gatherProgress ?? 1, 0.08, "Open thumb/index must not converge before the pinch")
+        for _ in 0..<80 {
+            time += 0.02
+            state = machine.update(hands: pinched, at: time, aspect: aspect)
+            if machine.phase == .charge { break }
+        }
+        XCTAssertEqual(machine.phase, .charge, "Thumb-index pinch must drive the blue/red merge")
+        for _ in 0..<15 {
+            time += 0.02
+            state = machine.update(hands: pinched, at: time, aspect: aspect)
+        }
+        XCTAssertLessThan(machine.lastCharge, 0.6)
+        var released = false
+        for _ in 0..<80 {
+            time += 0.02
+            state = machine.update(hands: open, at: time, aspect: aspect)
+            if machine.phase == .release { released = true; break }
+        }
+        XCTAssertTrue(released, "Opening the thumb/index throws the charged orb")
+        XCTAssertLessThan(machine.lastCharge, 0.95)
+    }
+
+    func testSingleHandNeedsPrimaryIndexNotOnlyThumb() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        // Index tip confidence 0 makes the whole physical hand unusable for now.
+        var hand = singleHand(indexTip: 0.56, thumbTip: 0.51)[0]
+        var points = hand.points
+        points[8] = TrackedPoint(x: 0.56, y: 0.5, z: 0, confidence: 0)
+        hand = HandObservation(id: hand.id, handedness: hand.handedness, confidence: hand.confidence,
+                               palm: hand.palm, scale: hand.scale, points: points, ageMs: 0)
+        for _ in 0..<60 {
+            time += 0.02
+            machine.update(hands: [hand], at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .idle)
+        XCTAssertEqual(machine.lastPalmSpeed, 0)
+    }
+
     /// Builds a compact 21-point hand whose palm average and index tip are known.
     private func hand(center: Float, tip: Float, side: String, id: Int) -> HandObservation {
         let y: Float = 0.48
@@ -214,5 +265,21 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             palm: TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: 1),
             scale: Double(size), points: points, ageMs: 0
         )
+    }
+
+    /// One physical hand: index tip (8) = blue source, thumb tip (4) = red source.
+    private func singleHand(indexTip: Float, thumbTip: Float) -> [HandObservation] {
+        let center: Float = 0.5, y: Float = 0.48
+        let size: Float = 0.12
+        var points = (0..<21).map { _ in TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: 1) }
+        points[0] = TrackedPoint(x: Double(center - size / 2), y: Double(y), z: 0, confidence: 1)
+        points[9] = TrackedPoint(x: Double(center + size / 2), y: Double(y), z: 0, confidence: 1)
+        points[8] = TrackedPoint(x: Double(indexTip), y: Double(y), z: 0, confidence: 1)
+        points[4] = TrackedPoint(x: Double(thumbTip), y: Double(y + 0.015), z: 0, confidence: 0.9)
+        return [HandObservation(
+            id: 0, handedness: "right", confidence: 1,
+            palm: TrackedPoint(x: Double(center), y: Double(y), z: 0, confidence: 1),
+            scale: Double(size), points: points, ageMs: 0
+        )]
     }
 }

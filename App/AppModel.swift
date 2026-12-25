@@ -735,7 +735,7 @@ final class AppModel: ObservableObject {
             lastHollowPhase = .idle
             hollowStateMachine.reset(at: 0)
             applyHollowVisualParams()
-            logDiagnostic("原生特效就绪 · 虚式·茈 · HDR/粒子/状态机")
+            logDiagnostic("原生特效就绪 · 虚式·茈 · 单手模式（食指=蓝 拇指=红）")
             return
         }
         let shader: String
