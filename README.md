@@ -70,7 +70,7 @@
 ### 在 Xcode 中
 
 1. 打开 `HandVFX.xcodeproj`，Scheme 选择 `HandVFX`。
-2. 选中 `HandVFX` Target → Signing & Capabilities：选择你的 Team，按需把 `PRODUCT_BUNDLE_IDENTIFIER`（当前 `com.handvfx.app`）改成自己的唯一标识。
+2. 选中 `HandVFX` Target → Signing & Capabilities：工程已使用 App Store Connect 登记的 Bundle ID `com.88boy.handvfx` 与 Team `PA6PH9HVG5`；如换用其他开发者账号，需同时改 Team 与 Bundle ID。
 3. 选择真机运行。首次启动进入权限引导；只会在需要时申请相机、麦克风、相册仅添加。
 4. 运行测试：`Product → Test`（⌘U），或命令行：
 
