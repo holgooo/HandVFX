@@ -7,6 +7,7 @@
 > **验证状态（请先读）**  
 > 2026-12-24：源码已进入 GitHub 仓库 `holgooo/HandVFX`（私有）。GitHub Actions run #17（commit `6eca059`）在 GitHub 托管的 `macos-latest` 上完成两个任务：**iOS 模拟器 Debug 构建 + `xcodebuild test`：Executed 19 tests, with 0 failures**；以及 **iPhone SDK（generic iOS device）Release 无签名编译成功**（`** BUILD SUCCEEDED **`）。这不是签名安装或真机运行；真机仍待验收。运行页：https://github.com/holgooo/HandVFX/actions/runs/51582673179 。  
 > 2026-12-25：已登记 Bundle ID `com.88boy.handvfx`（Team `PA6PH9HVG5`，App Store Connect App ID `6851978826`，App 名 `HandVFX`，SKU `handvfx-ios-001`）。run #20 在改 Bundle ID 后仍通过模拟器构建、19 项测试及 Release device SDK 编译。换用 Admin 角色的 App Store Connect API Key 后，`TestFlight upload` run #2 **archive、export、upload 全成功**（`** EXPORT SUCCEEDED **` / `Upload succeeded`），上传 build `1.0 (1)`；App Store Connect 处理状态 `VALID`，内部测试状态 `IN_BETA_TESTING`，已加入内部组 `HandVFX Internal` 并邀请 `344907663@qq.com`（`autoNotifyEnabled = true`）。**真机尚未安装验收**：需要用户在 iPhone 上通过 TestFlight 接受邀请并安装。
+> 2026-12-25 真机首测反馈“录制无特效”：TestFlight build 1 的截图显示 `onFrame 超过 4ms 安全预算`。根因是 4ms 计时把 `ctx` JSON 解析/命令收集、Swift JSON 编解码以及脚本排队等待也算进了用户 `onFrame`。已把 harness 拆为 prepare / execute / collect 三阶段，只对用户入口调用计时，并把看门狗改为在真正开始执行 JS 时才启动；同时新增真实 harness 预检测试。常规 CI run #23 通过 **20 项测试**。`TestFlight upload` run #3 已上传 **1.0 (3)**（`VALID`、`IN_BETA_TESTING`）并加入 `HandVFX Internal`；需在 TestFlight 安装 build 3 重新验证。**这仍是模拟器测试+真机上传，不等于真机验收通过。**
 > **仍未验证**：真机 Release/签名安装、相机与麦克风真实采集、Vision 识别效果、录制文件、相册保存、手势实测、性能和热/内存。本工程早先生成于无 macOS 的 Windows 工作区，模拟器编译不能替代真机验收。  
 > 其他可重复检查：`project.pbxproj` 可被 OpenStep/pbxproj 解析器加载；3 个 `.fxpkg` 的 ZIP 结构与校验和有效；Hollow Purple 的 JavaScript 状态机用合成手部输入验证过蓄力/推出/单次发射/冷却防连发。  
 > 下列“已实现”均指源码与资源已落入工程；**“待真机验证/未完成”不能视为通过验收**。
@@ -67,6 +68,7 @@
 - **权限要求**：Xcode 云端管理的分发证书需要 **Admin** 角色 API Key；App Manager Key 的归档成功但导出会报 `Cloud signing permission error`。Admin Key 已替换并使用。
 - 2026-12-25 已通过 App Store Connect 网页登记 App 记录：App 名 `HandVFX`，Bundle ID `com.88boy.handvfx`，SKU `handvfx-ios-001`；登记时的主要语言显示为 `zh-Hans`。Build 号默认取 workflow run number，上传后在 App Store Connect 等待构建处理，并加入内部 TestFlight 测试组。
 - 已上传 build `1.0 (1)`，状态 `VALID`、`IN_BETA_TESTING`；内部组 `HandVFX Internal` 已包含该 build，测试者 `344907663@qq.com` 已邀请。`Info.plist` 的版本字段已改为 `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)`，下次上传会使用新的 build number，避免重复版本号。
+- 真机首测的 4ms 误报修复后，已上传 build `1.0 (3)` 并同样加入内部组；后续请以 build 3 为回归对象。`ScriptRuntime` 现在只对 prepare/collect 之外的用户 `onFrame` 执行窗口计时，看门狗同样从真正执行时启动。
 
 ### 前提
 
