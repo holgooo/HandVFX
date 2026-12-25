@@ -48,6 +48,42 @@ final class RendererTextureTests: XCTestCase {
         XCTAssertGreaterThan(brightest, 8, "The textured particle should light pixels over the black camera frame")
     }
 
+    func testNativeHollowRendererRunsHDRBloomAndComposite() throws {
+        guard let renderer = Renderer() else {
+            throw XCTSkip("No Metal device is available in this test environment")
+        }
+        try renderer.loadHollowPurpleNative()
+        let machine = HollowPurpleStateMachine()
+        var state = machine.update(hands: [], at: 0, aspect: 0.5)
+        state.phase = .charge
+        state.charge = 0.95
+        state.gatherProgress = 1
+        state.leftPalm = SIMD2<Float>(0.34, 0.5)
+        state.rightPalm = SIMD2<Float>(0.66, 0.5)
+        state.palmMid = SIMD2<Float>(0.5, 0.5)
+        state.strength = 1
+        state.glow = true
+        state.purpleColor = HollowPurpleConfig.purple
+
+        let width = 160, height = 320
+        let camera = try makeBlackPixelBuffer(width: width, height: height)
+        let output = try XCTUnwrap(
+            renderer.renderHollowPurple(camera: camera, width: width, height: height, state: state)
+        )
+        CVPixelBufferLockBaseAddress(output, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(output, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(output)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(output)
+        var brightest: UInt8 = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = y * stride + x * 4
+                brightest = max(brightest, max(base[offset], max(base[offset + 1], base[offset + 2])))
+            }
+        }
+        XCTAssertGreaterThan(brightest, 30, "The native charge orb should be visible over a black camera frame")
+    }
+
     private func makeBlackPixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {
         var buffer: CVPixelBuffer?
         let status = CVPixelBufferCreate(
