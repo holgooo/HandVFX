@@ -38,6 +38,7 @@ final class ChristmasARStateMachine {
     static let placeMinDistance: Float = 0.6
     static let placeMaxDistance: Float = 4.0
     static let minHandConfidence: Float = 0.15
+    static let holdHandLostGrace: TimeInterval = 0.22
 
     private(set) var phase: ChristmasARPhase = .idle
     private(set) var holdElapsed: TimeInterval = 0
@@ -50,6 +51,7 @@ final class ChristmasARStateMachine {
     private(set) var lastHandPoint: SIMD3<Float>?
     private var lastUpdateAt: TimeInterval?
     private var pendingPlacePoint: SIMD3<Float>?
+    private var holdHandLostSince: TimeInterval?
 
     var growProgress: Double {
         min(1, max(0, growElapsed / Self.growSeconds))
@@ -71,6 +73,7 @@ final class ChristmasARStateMachine {
         lastHandPoint = nil
         lastUpdateAt = nil
         pendingPlacePoint = nil
+        holdHandLostSince = nil
     }
 
     @discardableResult
@@ -90,16 +93,27 @@ final class ChristmasARStateMachine {
             canPlace = false
             placedPoint = nil
             lastHandPoint = handWorld
+            holdHandLostSince = nil
             return .spawnMini(handWorld)
 
         case .hold:
             guard let handWorld = input.handWorld, input.handConfidence >= Self.minHandConfidence else {
+                if holdHandLostSince == nil { holdHandLostSince = input.now }
+                if let lostAt = holdHandLostSince,
+                   input.now - lostAt <= Self.holdHandLostGrace,
+                   let cached = lastHandPoint {
+                    // Keep the starter tree visible at its last stable palm
+                    // position through short Vision/confidence flickers.
+                    return .updateMini(cached)
+                }
                 phase = .idle
                 holdElapsed = 0
                 canPlace = false
                 lastHandPoint = nil
+                holdHandLostSince = nil
                 return .cancelMini
             }
+            holdHandLostSince = nil
             lastHandPoint = handWorld
             holdElapsed += dt
             if holdElapsed >= Self.holdStableSeconds { canPlace = true }
@@ -153,6 +167,7 @@ final class ChristmasARStateMachine {
         canPlace = false
         placedPoint = nil
         pendingPlacePoint = nil
+        holdHandLostSince = nil
         resetEnabledAt = nil
         cooldownUntil = now + Self.cooldownSeconds
         lastHandPoint = nil

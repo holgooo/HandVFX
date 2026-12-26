@@ -78,7 +78,16 @@ final class ChristmasARStateMachineTests: XCTestCase {
         _ = machine.update(input(t, hand: hand))
         t += 0.1
         _ = machine.update(input(t, hand: hand))
-        t += 0.1
+        // One or two missed Vision passes keep the mini tree pinned at its last
+        // stable palm position instead of blinking off and on.
+        t += 0.05
+        XCTAssertEqual(machine.update(input(t, hand: nil)), .updateMini(hand))
+        XCTAssertEqual(machine.phase, .hold)
+        t += 0.10
+        XCTAssertEqual(machine.update(input(t, hand: nil)), .updateMini(hand))
+        XCTAssertEqual(machine.phase, .hold)
+        // Once the palm stays out longer than the 220ms hold grace, it cancels.
+        t += 0.15
         XCTAssertEqual(machine.update(input(t, hand: nil)), .cancelMini)
         XCTAssertEqual(machine.phase, .idle)
         XCTAssertNil(machine.placedPoint)

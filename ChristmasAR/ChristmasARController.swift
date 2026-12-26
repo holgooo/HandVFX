@@ -44,6 +44,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     private var latestFrame: ARFrame?
     private var latestHand: HandInfo?
+    private var smoothedHandWorld: SIMD3<Float>?
+    private var smoothedHandDepth: Float = 0.45
     private var handBusy = false
     private var lastHandRequestTimestamp: TimeInterval = 0
     private let handQueue = DispatchQueue(label: "com.handvfx.christmasAR.hand", qos: .userInitiated)
@@ -188,7 +190,11 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
         if isModelReady {
             let handValid = latestHand.map { now - $0.timestamp < 0.50 } ?? false
-            if !handValid { latestHand = nil }
+            if !handValid {
+                latestHand = nil
+                smoothedHandWorld = nil
+                smoothedHandDepth = 0.45
+            }
             var handWorld: SIMD3<Float>?
             var handScreen: SIMD2<Float>?
             var handOpen = false
@@ -198,8 +204,23 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             if handValid, let hand = latestHand {
                 let sampledDepth = sceneDepthMeters(in: frame, uprightTopLeft: hand.normalizedTopLeft)
                 let viewPoint = viewPoint(for: hand, in: frame)
-                let usableDepth = sampledDepth.map { min(0.95, max(0.22, $0)) } ?? 0.45
-                handWorld = unproject(viewPoint: viewPoint, frame: frame, depth: usableDepth)
+                let targetDepth: Float
+                if let sampledDepth {
+                    let clamped = min(0.72, max(0.28, sampledDepth))
+                    smoothedHandDepth = smoothedHandDepth * 0.82 + clamped * 0.18
+                    targetDepth = smoothedHandDepth
+                } else {
+                    smoothedHandDepth = 0.45
+                    targetDepth = 0.45
+                }
+                if let rawWorld = unproject(viewPoint: viewPoint, frame: frame, depth: targetDepth) {
+                    if let previous = smoothedHandWorld {
+                        smoothedHandWorld = previous * 0.78 + rawWorld * 0.22
+                    } else {
+                        smoothedHandWorld = rawWorld
+                    }
+                    handWorld = smoothedHandWorld
+                }
                 handScreen = SIMD2<Float>(Float(viewPoint.x), Float(viewPoint.y))
                 handOpen = hand.openness > 1.45
                 handConfidence = hand.confidence
@@ -388,7 +409,14 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         case .spawnMini(let world), .updateMini(let world):
             guard let miniAnchor else { return }
             miniRoot?.isEnabled = true
-            miniAnchor.position = world + SIMD3<Float>(0, 0.035, 0)
+            var position = world + SIMD3<Float>(0, 0.035, 0)
+            // Pull the starter tree slightly toward the lens, in front of the
+            // reconstructed palm surface. Otherwise ARKit occlusion can hide it
+            // behind the hand mesh and make it blink.
+            if let column = latestFrame?.camera.transform.columns.2 {
+                position += SIMD3<Float>(column.x, column.y, column.z) * 0.08
+            }
+            miniAnchor.position = position
         case .cancelMini:
             miniRoot?.isEnabled = false
         case .placeTree(let point):
