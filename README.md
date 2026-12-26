@@ -39,6 +39,8 @@
 
 > 2026-12-26 **build 24（根据用户真机截图继续修 AR 掌心不出模型）**：用户 build 23 截图显示「手」指示为绿色、FPS 60，但 HUD 仍是 `IDLE · 等待手`。说明 Vision 已经识别到手，但状态机没拿到可用世界点/置信度：① 将 AR HOLD 的置信度门槛从 `0.45` 降至 `0.15`，并用手腕/中指根关节置信度均值补足 `VNObservation.confidence`；② `displayTransform` 的归一化输出改为自适应识别（正常乘 view bounds；若系统已返回点坐标则直接用），并 clamp 到视口内；③ `unprojectPoint` 失败时不再返回相机原位/直接丢弃，改为沿相机前方 depth 的安全落点（clamp 到 0.22–0.95m），保证至少有一棵起点小树显示；④ AR HUD 新增诊断行「手部置信度 x.xx · 3D 点已就绪/未就绪」，方便继续定位。CI run #92 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #24 发布 **1.0 (24)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**是否已在真机出现小树/是否跟随掌心仍待用户 build 24 实测确认**，不能把源码修复当作真机验收。
 
+> 2026-12-26 **build 25（修复 AR 掌心小树闪烁）**：build 24 真机已能看到小树，但用户反馈托举时一直闪。已做三层稳定化：① `ChristmasARStateMachine` HOLD 容忍 `220ms` 的手/置信度短丢失，期间返回 `.updateMini(缓存掌心点)`，不再每丢一帧就 `.cancelMini` 下一帧又 `.spawnMini` 造成开关闪烁；超过 220ms 才取消。② `ChristmasARController` 对手部世界坐标做 EMA 平滑（α=0.22）、LiDAR 深度 clamp 到 `0.28–0.72m` 并 EMA 平滑（α=0.18），手部丢失时清空平滑状态。③ 微缩小树沿相机朝前方向前移 `8cm`，避免被 ARKit 手掌重建网格遮挡导致闪烁。CI run #94 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #25 发布 **1.0 (25)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需真机确认闪烁是否完全消失**；平滑会增加约0.1s跟随延迟，若仍有轻微抖动可继续调低平滑/关闭手掌遮挡。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
