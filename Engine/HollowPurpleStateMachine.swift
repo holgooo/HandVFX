@@ -356,10 +356,15 @@ final class HollowPurpleStateMachine {
         // If the physical hand leaves the camera during an in-hand phase, the
         // effect must stop promptly instead of hanging around for the old 2s
         // landmark-dropout grace. A launched orb finishes its flight/impact.
-        let isInHandPhase: Bool = phase == .gather || phase == .charge || phase == .release
+        let isInHandPhase: Bool = phase == .gather || phase == .charge
         if isInHandPhase, hands.isEmpty, now - lastAnyHandSeenAt > HollowPurpleConfig.outOfViewGrace {
             pushReleaseSince = nil
             cancelGather(at: now)
+            // An out-of-view stop should clear residual plasma too, not leave
+            // a fading cloud hanging in the empty camera scene.
+            particles.removeAll(keepingCapacity: true)
+            flash = 0
+            shake = 0
         }
         let handScale = max(0.05, left?.size ?? 0.12)
         let gatherDistanceUse = singleHandMode
