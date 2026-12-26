@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 @preconcurrency import ARKit
 @preconcurrency import RealityKit
 @preconcurrency import Vision
@@ -55,6 +56,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private var lastThermalCheck: TimeInterval = 0
     private var lastPerformancePublish: TimeInterval = 0
     private let feedback = ChristmasFeedbackController()
+    private var diagnosticLines: [String] = []
+    private var lastDiagnosticSampleAt: TimeInterval = 0
+    private var lastDiagnosticPhase: ChristmasARPhase?
+    private var lastDiagnosticHandValid: Bool?
+    private var lastDiagnosticWorld = "-"
+    private var lastDiagnosticViewPoint = "-"
+    private var lastDiagnosticDepth: Float = 0
 
     private struct HandInfo {
         var viewPoint: CGPoint
@@ -194,6 +202,9 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                 latestHand = nil
                 smoothedHandWorld = nil
                 smoothedHandDepth = 0.45
+                lastDiagnosticWorld = "-"
+                lastDiagnosticViewPoint = "-"
+                lastDiagnosticDepth = 0
             }
             var handWorld: SIMD3<Float>?
             var handScreen: SIMD2<Float>?
@@ -204,6 +215,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             if handValid, let hand = latestHand {
                 let sampledDepth = sceneDepthMeters(in: frame, uprightTopLeft: hand.normalizedTopLeft)
                 let viewPoint = viewPoint(for: hand, in: frame)
+                lastDiagnosticViewPoint = String(format: "(%.0f,%.0f)", viewPoint.x, viewPoint.y)
                 let targetDepth: Float
                 if let sampledDepth {
                     let clamped = min(0.72, max(0.28, sampledDepth))
@@ -220,6 +232,12 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                         smoothedHandWorld = rawWorld
                     }
                     handWorld = smoothedHandWorld
+                }
+                lastDiagnosticDepth = targetDepth
+                if let handWorld {
+                    lastDiagnosticWorld = String(format: "(%.2f,%.2f,%.2f)", handWorld.x, handWorld.y, handWorld.z)
+                } else {
+                    lastDiagnosticWorld = "-"
                 }
                 handScreen = SIMD2<Float>(Float(viewPoint.x), Float(viewPoint.y))
                 handOpen = hand.openness > 1.45
@@ -240,6 +258,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             handle(action, handWorld: handWorld)
             updateTreeTransform()
             publishState(handVisible: handValid, planeVisible: surfacePoint != nil)
+            recordDiagnosticSample(now: now, handValid: handValid, planeVisible: surfacePoint != nil)
         }
 
         // Vision runs at ~30Hz on a background queue, at most one request in flight.
@@ -651,6 +670,48 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                 hint = canReset ? "小树已固定在世界中，可绕行 360° 查看" : "继续绕行查看，3 秒后可重新摆放"
             }
         }
+    }
+
+    // MARK: - Lightweight remote diagnostics
+
+    private func recordDiagnosticSample(now: TimeInterval, handValid: Bool, planeVisible: Bool) {
+        let phaseChanged = state.phase != lastDiagnosticPhase
+        let handChanged = handValid != lastDiagnosticHandValid
+        guard phaseChanged || handChanged || now - lastDiagnosticSampleAt >= 0.25 else { return }
+        lastDiagnosticSampleAt = now
+        lastDiagnosticPhase = state.phase
+        lastDiagnosticHandValid = handValid
+        let fields = String(
+            format: "t=%.2f phase=%@ hand=%@ conf=%.2f world=%@ vp=%@ depth=%.2f plane=%@ held=%.2f place=%@ fps=%d",
+            now, state.phase.rawValue, handValid ? "Y" : "N", handConfidence,
+            lastDiagnosticWorld, lastDiagnosticViewPoint, lastDiagnosticDepth,
+            planeVisible ? "Y" : "N", state.holdElapsed, state.canPlace ? "Y" : "N", fps
+        )
+        diagnosticLines.append(fields)
+        if diagnosticLines.count > 140 {
+            diagnosticLines.removeFirst(diagnosticLines.count - 140)
+        }
+    }
+
+    /// Copyable plain-text snapshot for remote support. Include recent phase,
+    /// confidence, view point, smoothed world point, depth and plane state.
+    func diagnosticReport() -> String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        var lines = [
+            "HandVFX AR diagnostics",
+            "app \(version) (\(build))",
+            "model=\(modelName)",
+            "nowPhase=\(state.phase.rawValue) hold=\(String(format: "%.2f", state.holdElapsed)) canPlace=\(state.canPlace) fps=\(fps) degraded=\(degradedMode) error=\(errorText ?? "-")",
+            "recentSamples(\(diagnosticLines.count)):",
+        ]
+        lines.append(contentsOf: diagnosticLines)
+        return lines.joined(separator: "\n")
+    }
+
+    func copyDiagnostics() {
+        UIPasteboard.general.string = diagnosticReport()
     }
 
     // MARK: - ARSessionDelegate error handling

@@ -16,6 +16,7 @@ struct ChristmasARContainerView: View {
     @EnvironmentObject private var appModel: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller: ChristmasARController
+    @State private var copiedDiagnostics = false
 
     init(modelURL: URL, modelName: String) {
         _controller = StateObject(wrappedValue: ChristmasARController(modelURL: modelURL, modelName: modelName))
@@ -92,13 +93,30 @@ struct ChristmasARContainerView: View {
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.78))
                 .textCase(.uppercase)
-            Text(String(
-                format: "手部置信度 %.2f · %@",
-                controller.handConfidence,
-                controller.worldPointAvailable ? "3D 点已就绪" : "3D 点未就绪"
-            ))
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(controller.worldPointAvailable ? .green : .orange)
+            HStack(spacing: 8) {
+                Text(String(
+                    format: "手部置信度 %.2f · %@",
+                    controller.handConfidence,
+                    controller.worldPointAvailable ? "3D 点已就绪" : "3D 点未就绪"
+                ))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(controller.worldPointAvailable ? .green : .orange)
+                Button {
+                    controller.copyDiagnostics()
+                    copiedDiagnostics = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copiedDiagnostics = false
+                    }
+                } label: {
+                    Text(copiedDiagnostics ? "已复制" : "复制诊断")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).frame(height: 24)
+                        .background(.white.opacity(0.16), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
             if controller.phase == .grow {
                 ProgressView(value: min(1, max(0, controller.growDisplayProgress)))
                     .tint(.green)
