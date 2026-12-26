@@ -81,6 +81,18 @@ struct SplatLabView: View {
             }
             .pickerStyle(.segmented)
 
+            HStack(spacing: 8) {
+                Text("渲染分辨率")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.72))
+                Picker("渲染分辨率", selection: $controller.renderScale) {
+                    Text("100%").tag(CGFloat(1.0))
+                    Text("75%").tag(CGFloat(0.75))
+                    Text("50%").tag(CGFloat(0.5))
+                }
+                .pickerStyle(.segmented)
+            }
+
             HStack(spacing: 0) {
                 metric(title: "FPS", value: String(format: "%.1f", controller.fps))
                 divider
@@ -89,7 +101,7 @@ struct SplatLabView: View {
                 metric(title: "CPU提交", value: String(format: "%.1f ms", controller.cpuMilliseconds))
             }
 
-            Text("原生 \(controller.resolutionText) · 无排序 · 等向高斯")
+            Text("渲染 \(controller.resolutionText) / 屏幕 \(controller.nativeResolutionText) · 无排序")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.82))
 

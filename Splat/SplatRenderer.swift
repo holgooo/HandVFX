@@ -158,23 +158,28 @@ final class SplatRenderCore {
 final class SplatLabController: NSObject, ObservableObject, MTKViewDelegate {
     let mtkView: MTKView
     @Published var selectedCount: Int = 20_000 {
+       didSet {
+           if oldValue != selectedCount { rebuildGaussians() }
+        }
+    }
+    @Published var renderScale: CGFloat = 1.0 {
         didSet {
-            if oldValue != selectedCount { rebuildGaussians() }
+            if oldValue != renderScale { resetStats() }
         }
     }
     @Published private(set) var fps: Double = 0
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
     @Published private(set) var resolutionText = "—"
+    @Published private(set) var nativeResolutionText = "—"
     @Published private(set) var errorText: String?
 
     private let device: MTLDevice?
     private let core: SplatRenderCore?
     private var gaussianBuffer: MTLBuffer?
     private var gaussianCount = 0
-    private var lastDrawTime: CFTimeInterval = 0
-    private var lastPublishTime: CFTimeInterval = 0
-    private var fpsEMA = 0.0
+    private var completedFrames = 0
+    private var fpsWindowStart: CFTimeInterval = 0
     private var gpuEMA = 0.0
     private var cpuEMA = 0.0
 
@@ -195,7 +200,7 @@ final class SplatLabController: NSObject, ObservableObject, MTKViewDelegate {
         view.preferredFramesPerSecond = 60
         view.enableSetNeedsDisplay = false
         view.isPaused = false
-        view.autoResizeDrawable = true
+        view.autoResizeDrawable = false
         view.clearColor = MTLClearColor(red: 0.01, green: 0.01, blue: 0.02, alpha: 1)
         view.contentMode = .scaleAspectFill
         if metalDevice == nil {
@@ -215,6 +220,17 @@ final class SplatLabController: NSObject, ObservableObject, MTKViewDelegate {
             return device.makeBuffer(bytes: base, length: byteCount, options: .storageModeShared)
         }
         gaussianCount = data.count
+        resetStats()
+    }
+
+    private func resetStats() {
+        fps = 0
+        gpuMilliseconds = 0
+        cpuMilliseconds = 0
+        completedFrames = 0
+        fpsWindowStart = 0
+        gpuEMA = 0
+        cpuEMA = 0
     }
 
     nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -227,12 +243,7 @@ final class SplatLabController: NSObject, ObservableObject, MTKViewDelegate {
 
     private func drawFrame(in view: MTKView) {
         let now = CACurrentMediaTime()
-        let delta = lastDrawTime > 0 ? now - lastDrawTime : 1.0 / 60.0
-        lastDrawTime = now
-        if delta > 0.001, delta < 1.0 {
-            let instant = 1.0 / delta
-            fpsEMA = fpsEMA == 0 ? instant : fpsEMA * 0.90 + instant * 0.10
-        }
+        applyRenderSize(to: view)
 
         guard let core, let gaussianBuffer, gaussianCount > 0,
               let drawable = view.currentDrawable,
@@ -259,22 +270,46 @@ final class SplatLabController: NSObject, ObservableObject, MTKViewDelegate {
         commandBuffer.addCompletedHandler { [weak self] completed in
             let gpu = max(0, completed.gpuEndTime - completed.gpuStartTime) * 1000
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.cpuEMA = self.cpuEMA == 0 ? submitMilliseconds : self.cpuEMA * 0.85 + submitMilliseconds * 0.15
-                if gpu.isFinite {
-                    self.gpuEMA = self.gpuEMA == 0 ? gpu : self.gpuEMA * 0.85 + gpu * 0.15
-                }
+                self?.recordCompletion(gpuMilliseconds: gpu, cpuMilliseconds: submitMilliseconds)
             }
         }
         commandBuffer.commit()
+    }
 
-        if now - lastPublishTime >= 0.25 {
-            lastPublishTime = now
-            fps = fpsEMA
-            gpuMilliseconds = gpuEMA
-            cpuMilliseconds = cpuEMA
-            resolutionText = "\(Int(view.drawableSize.width))×\(Int(view.drawableSize.height))"
+    private func recordCompletion(gpuMilliseconds sampleGPU: Double, cpuMilliseconds sampleCPU: Double) {
+        let now = CACurrentMediaTime()
+        cpuEMA = cpuEMA == 0 ? sampleCPU : cpuEMA * 0.85 + sampleCPU * 0.15
+        self.cpuMilliseconds = cpuEMA
+        if sampleGPU.isFinite, sampleGPU >= 0 {
+            gpuEMA = gpuEMA == 0 ? sampleGPU : gpuEMA * 0.85 + sampleGPU * 0.15
+            self.gpuMilliseconds = gpuEMA
         }
+        completedFrames += 1
+        if fpsWindowStart == 0 { fpsWindowStart = now }
+        let elapsed = now - fpsWindowStart
+        if elapsed >= 0.5 {
+            fps = Double(completedFrames) / elapsed
+            completedFrames = 0
+            fpsWindowStart = now
+        }
+    }
+
+    private func applyRenderSize(to view: MTKView) {
+        let bounds = view.bounds.size
+        guard bounds.width > 2, bounds.height > 2 else { return }
+        let displayScale = view.window?.screen.scale ?? view.traitCollection.displayScale
+        let nativeWidth = max(2, Int((bounds.width * displayScale).rounded()))
+        let nativeHeight = max(2, Int((bounds.height * displayScale).rounded()))
+        let width = max(2, Int((Double(nativeWidth) * renderScale).rounded()))
+        let height = max(2, Int((Double(nativeHeight) * renderScale).rounded()))
+        let target = CGSize(width: width, height: height)
+        if Int(view.drawableSize.width) != width || Int(view.drawableSize.height) != height {
+            view.drawableSize = target
+        }
+        let nativeText = "\(nativeWidth)×\(nativeHeight)"
+        let drawText = "\(width)×\(height)"
+        if nativeResolutionText != nativeText { nativeResolutionText = nativeText }
+        if resolutionText != drawText { resolutionText = drawText }
     }
 
     private static func lookAt(eye: SIMD3<Float>, target: SIMD3<Float>, up: SIMD3<Float>) -> simd_float4x4 {
