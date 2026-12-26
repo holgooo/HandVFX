@@ -41,6 +41,8 @@
 
 > 2026-12-26 **build 25（修复 AR 掌心小树闪烁）**：build 24 真机已能看到小树，但用户反馈托举时一直闪。已做三层稳定化：① `ChristmasARStateMachine` HOLD 容忍 `220ms` 的手/置信度短丢失，期间返回 `.updateMini(缓存掌心点)`，不再每丢一帧就 `.cancelMini` 下一帧又 `.spawnMini` 造成开关闪烁；超过 220ms 才取消。② `ChristmasARController` 对手部世界坐标做 EMA 平滑（α=0.22）、LiDAR 深度 clamp 到 `0.28–0.72m` 并 EMA 平滑（α=0.18），手部丢失时清空平滑状态。③ 微缩小树沿相机朝前方向前移 `8cm`，避免被 ARKit 手掌重建网格遮挡导致闪烁。CI run #94 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #25 发布 **1.0 (25)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需真机确认闪烁是否完全消失**；平滑会增加约0.1s跟随延迟，若仍有轻微抖动可继续调低平滑/关闭手掌遮挡。
 
+> 2026-12-26 **build 26（远程调试便利化）**：AR HUD 新增「复制诊断」按钮，一键写入系统剪贴板；报告包含 App build、模型名、当前 phase/hold/canPlace/fps/降级状态，以及最近约140条采样（约30秒；phase或手部可见性变化时立即记录，否则每0.25s一条），每条含时间、phase、手是否可见、置信度、viewPoint、平滑后worldPoint、depth、plane、held、place。用户粘贴发来即可远程判断是手检测、坐标映射、世界点、遮挡还是状态抖动。CI run #96 与 device 编译通过；`TestFlight upload` run #26 发布 **1.0 (26)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。本机为 Windows 且无 Xcode/usbmuxd/Apple Mobile Device 服务，无法像 macOS Xcode 那样通过 USB 直接 attach iPhone 调试器；可通过屏幕录制 + 复制诊断进行远程印证。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
