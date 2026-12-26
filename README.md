@@ -31,6 +31,8 @@
 
 > 2026-12-26 **M3 polish / M4 部分（build 19）**：AR 手部世界位置优先从 `ARFrame.sceneDepth` 的 Float32 深度图读取（按 Vision `.right` 与 landscape raw 的旋转关系逆变换采样；无 LiDAR 深度或无效时回退固定 0.45m）；新增 FPS EMA 与 HUD 显示、低电量/serious/critical 热状态自动降级（只把 Vision 手部频率从30Hz降到12Hz并显示“节能降级”，**未控制 ARView 显示帧率降到30fps**）；树顶自动附加金色发光小球，GROW>82% 时点亮。CI run #81 模拟器测试与 device 编译通过；`TestFlight upload` run #19 发布 **1.0 (19)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**M4 仍未完成**：场景粒子/落地扩散环/泥土/绿光带/树顶真正星形发光体与 Bloom/暗角、DirectionalLight 色温强度驱动、伪倒影/planar reflection、CoreHaptics、音阶上行渐强、帧耗时/内存遥测与低电量30fps、真机3分钟热/帧率验收、深度采样正确性的真机验证都尚未做。
 
+> 2026-12-26 **M4 部分交付（build 20）**：GROW 时新增地面绿色扩散光斑（用压扁的 Unlit 球体实现，随生长扩散并在约72%后关闭，**不是环形 mesh/无透明度渐隐**）、28 个上涌的黄绿小球粒子（Swift 逐帧驱动的 ModelEntity，不是 RealityKit `ParticleEmitterComponent`）、树顶金色亮点继续在>82%点亮；新增 `ChristmasFeedbackController`（AVAudioEngine 程序化 9 音上行正弦+泛音音阶，振幅随音符渐强；CoreHaptics 9 个逐渐增强的 transient；无内置音频资源，环境音频类别尊重静音键）并在 GROW 开始时触发、重置/关闭时停止。CI run #84 模拟器测试与 device 编译通过；`TestFlight upload` run #20 发布 **1.0 (20)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**M4 仍未完成**：这些音效/触觉/粒子/光斑**未在真机听过或看过**；Bloom/暗角、DirectionalLight 色温强度驱动、伪倒影/planar reflection、泥土飞溅/绿光带/地面裂纹/真正星形 mesh、帧耗时与内存遥测、低电量30fps渲染、真机3分钟热/帧率/遮挡验收仍未做。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
