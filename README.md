@@ -49,6 +49,8 @@
 
 > 2026-12-26 **build 29（3DGS Metal 实时渲染验证探针）**：按 Mobile-GS 的「无排序、深度加权顺序无关合成」思路做了最小可运行验证（**仅探针，不是完整 Mobile-GS**）：新增 `Splat/`（`SplatGPU`、程序化等向高斯球 `SplatSample`、运行时编译 Metal `SplatShaders`、`SplatRenderCore` + `SplatLabController`）与 `Views/SplatLabView`；从 **设置 → 3DGS 实时渲染验证 → 打开 3DGS 性能探针** 进入，进入前暂停二维相机。GPU 每帧用 instanced quad 光栅化高斯（等向、3σ 半径），公式按 Eq.2–3 简化为 φ=1 的深度/尺度权重，两个 rgba16Float 附件分别累加 `Σc·α·w / Σα·w` 与透射率乘积 `∏(1−α)`，全屏 composite 与深色背景合成；**无 MLP 视角增强、无 SH 蒸馏/量化、无 tile、不排序**。HUD 显示 FPS、GPU 完成时间（command buffer gpuStart/End EMA）、CPU 提交耗时、原生 drawable 分辨率；可切 5k / 20k / 50k / 100k 高斯，自动相机环绕。新增 `SplatRenderTests`：样本数量/数值、运行时 Metal shader 编译、512² 离屏渲染可见像素（真实 Metal 管线 + MRT 混合）。CI run #103 模拟器测试（含新 Metal 测试）与 device SDK 编译通过；`TestFlight upload` run #29 发布 **1.0 (29)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**这是性能探针，不代表真实 3DGS 资产/Mobile-GS 画质；iPhone 真机帧率与热稳定待用户实测反馈。**
 
+> 2026-12-27 **build 30（真机探针结果与遥测修正）**：用户 build 29 真机截图/录屏（1206×2622）：20k 高斯 61.2 FPS / GPU 6.0ms / CPU提交0.1ms；50k 60.9 FPS / GPU 9.8ms / CPU0.1ms；100k GPU 33.4–45.4ms，显示的 FPS 28.6→44–45（其中 75.7/37.4 明显不自洽）。代码审查发现旧 FPS 是 draw 回调间隔的 EMA，当 GPU 慢于刷新时仍可能统计到排队提交，不代表实际呈现帧率。build 30 改为 **completion handler 统计每0.5s真实完成帧数**（实际完成帧率），并新增 **100% / 75% / 50% 渲染分辨率**分段控制（内部 drawable 缩放，再由 MTKView 呈现到屏幕），HUD 分别显示渲染分辨率与屏幕原生分辨率；切换高斯数或分辨率会重置统计，GPU 时间继续用 command buffer gpuStart/gpuEnd EMA。CI run #105 模拟器测试（含 Metal shader/MRT 测试）与 device SDK 编译通过；`TestFlight upload` run #30 发布 **1.0 (30)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**初步结论**：该机（型号未知）在简化探针下 20k/50k 可到屏幕60fps（GPU 6.0/9.8ms），100k 全分辨率 GPU 33–45ms 超过16.7ms帧预算，不能称60fps；还需要用户用 build 30 测100k在75%/50%分辨率下的真实完成帧率与热稳定，并最终测与 ARKit/Vision 叠加后的预算。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
