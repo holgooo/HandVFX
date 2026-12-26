@@ -37,6 +37,7 @@ final class ChristmasARStateMachine {
     static let finalHeightMeters: Float = 2.20
     static let placeMinDistance: Float = 0.6
     static let placeMaxDistance: Float = 4.0
+    static let minHandConfidence: Float = 0.15
 
     private(set) var phase: ChristmasARPhase = .idle
     private(set) var holdElapsed: TimeInterval = 0
@@ -81,7 +82,7 @@ final class ChristmasARStateMachine {
         switch phase {
         case .idle:
             guard input.now >= cooldownUntil else { return .none }
-            guard let handWorld = input.handWorld, input.handConfidence >= 0.45 else {
+            guard let handWorld = input.handWorld, input.handConfidence >= Self.minHandConfidence else {
                 return .none
             }
             phase = .hold
@@ -92,7 +93,7 @@ final class ChristmasARStateMachine {
             return .spawnMini(handWorld)
 
         case .hold:
-            guard let handWorld = input.handWorld, input.handConfidence >= 0.45 else {
+            guard let handWorld = input.handWorld, input.handConfidence >= Self.minHandConfidence else {
                 phase = .idle
                 holdElapsed = 0
                 canPlace = false

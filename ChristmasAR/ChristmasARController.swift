@@ -25,6 +25,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     @Published private(set) var planeVisible = false
     @Published private(set) var fps: Int = 0
     @Published private(set) var degradedMode = false
+    @Published private(set) var handConfidence: Float = 0
+    @Published private(set) var worldPointAvailable = false
 
     private let state = ChristmasARStateMachine()
     private var miniAnchor: AnchorEntity?
@@ -211,6 +213,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                 handIsOpen: handOpen, handConfidence: handConfidence,
                 surfacePoint: surfacePoint, surfaceDistance: surfaceDistance
             )
+            self.handConfidence = handConfidence
+            worldPointAvailable = handWorld != nil
             let action = state.update(input)
             handle(action, handWorld: handWorld)
             updateTreeTransform()
@@ -285,7 +289,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         )
         let poseConfidence = max(
             Float(observation.confidence),
-            min(Float(wrist.confidence), Float(middleMCP.confidence))
+            Float((wrist.confidence + middleMCP.confidence) * 0.5)
         )
         latestHand = HandInfo(
             viewPoint: viewPoint,
@@ -305,13 +309,21 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             x: CGFloat(hand.normalizedTopLeft.y),
             y: CGFloat(1.0 - hand.normalizedTopLeft.x)
         )
-        let mappedNormalized = rawNormalized.applying(
+        let mapped = rawNormalized.applying(
             frame.displayTransform(for: .portrait, viewportSize: viewSize)
         )
-        guard mappedNormalized.x.isFinite, mappedNormalized.y.isFinite else { return hand.viewPoint }
-        // displayTransform returns normalized points in the view's coordinate
-        // space; ARView raycast/unprojectPoint need points, not 0...1.
-        return CGPoint(x: mappedNormalized.x * viewSize.width, y: mappedNormalized.y * viewSize.height)
+        guard mapped.x.isFinite, mapped.y.isFinite else { return hand.viewPoint }
+        // Current SDK returns normalized view-space points; some OS versions
+        // have returned view points directly. Accept both shapes so a valid
+        // palm never falls outside the viewport because of a unit mismatch.
+        let looksNormalized = mapped.x >= -0.75 && mapped.x <= 1.75 && mapped.y >= -0.75 && mapped.y <= 1.75
+        let point = looksNormalized
+            ? CGPoint(x: mapped.x * viewSize.width, y: mapped.y * viewSize.height)
+            : mapped
+        return CGPoint(
+            x: min(max(point.x, 0), max(0, viewSize.width - 1)),
+            y: min(max(point.y, 0), max(0, viewSize.height - 1))
+        )
     }
 
     /// Samples LiDAR sceneDepth for the upright portrait Vision point. The
@@ -345,7 +357,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         guard let world = frame.camera.unprojectPoint(
             viewPoint, ontoPlane: worldPlane, orientation: .portrait, viewportSize: viewSize
         ) else {
-            return nil
+            // Last-resort safety net: keep the starter tree visible directly in
+            // front of the camera instead of silently dropping the hand.
+            // (The previous fallback returned the camera origin, inside the lens.)
+            let transform = frame.camera.transform
+            let position = SIMD3<Float>(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
+            let forward = -SIMD3<Float>(transform.columns.2.x, transform.columns.2.y, transform.columns.2.z)
+            return position + forward * depth
         }
         return SIMD3<Float>(world.x, world.y, world.z)
     }

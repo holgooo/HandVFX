@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 @preconcurrency import RealityKit
 
 struct ChristmasARView: UIViewRepresentable {
@@ -91,6 +92,13 @@ struct ChristmasARContainerView: View {
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.78))
                 .textCase(.uppercase)
+            Text(String(
+                format: "手部置信度 %.2f · %@",
+                controller.handConfidence,
+                controller.worldPointAvailable ? "3D 点已就绪" : "3D 点未就绪"
+            ))
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(controller.worldPointAvailable ? .green : .orange)
             if controller.phase == .grow {
                 ProgressView(value: min(1, max(0, controller.growDisplayProgress)))
                     .tint(.green)
