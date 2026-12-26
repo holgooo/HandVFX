@@ -35,6 +35,8 @@
 
 > 2026-12-26 **范围调整（build 22）——放弃 App 内扫描**：按用户最新指示，**不再内置扫描/重建**，只用其他 App 扫描并导出本地模型，再由 HandVFX 导入。已从工程与仓库删除 `ObjectCapture/` 全部 Swift 文件（`ScanSessionController`、`PhotogrammetryReconstructor`、`ScanSupport`）和 `Views/ScanFlowView.swift`，模型库标题栏不再有「扫描」按钮，扫描入口与 Object Capture 依赖完全移除；`ModelAsset.source` 的 `.scanned` 枚举只保留用于兼容旧数据。当前导入格式仍为 USDZ / OBJ / STL（外部 App 若导出 GLB/glTF/PLY，需要先转成上述格式；GLB/PLY 的直接导入尚未实现），真实高度仍用模型库的厘米标定。AR 玩法不受影响，仍从相机主页「AR 圣诞树」进入，默认需要先导入并设置默认模型。删除后的 CI run #87 模拟器测试与 device SDK 编译双通过；`TestFlight upload` run #22 发布 **1.0 (22)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍未完成**：Bloom/暗角、DirectionalLight 驱动、伪倒影/planar reflection、帧耗时/内存遥测、真正的低电量30fps降级、真机完整验收。
 
+> 2026-12-26 **build 23（虚式·茈优化 + AR 开始动作修复）**：参考用户提供的 7.36s 抖音录屏（仅作观感参考，不打包视频/素材）后做：① **手出镜头自动停止**——物理手连续缺失超过 `150ms` 且处于 GATHER/CHARGE 时取消状态、清空残留粒子/闪白/震动；很短（80ms）的识别抖动仍可容忍；已发射后的 RELEASE/FLIGHT/IMPACT 继续播完，不会被手离场截断。② **加强单手续力释放**：单手掌尺寸增长阈值 `0.10→0.065`、保持时长 `0.06s→0.045s`；另在捏合且已蓄力>0.12s 时，掌心速度 `>1.65` 也可触发。③ **空间扭曲增强**：蓄力/飞行阶段新增径向透镜拉拽 + 切向旋涡；冲击波 UV 位移从 `0.020/0.010` 增强到 `0.046/0.021`，加入扭转内场与引力井收紧，扭曲持续时间延长到约1.22s；HollowPurpleRenderer 的扭曲强度因子 `0.22→0.36`。④ **前置镜头方向修复**：前摄释放不再使用镜像画面里“手掌向镜头推送→径向放大向外”的速度方向，而是始终朝竖屏画面上方消失点（屏幕场景内）飞出；后摄也修复了掌心在画面中心时 fallback 方向为零向量导致球体不飞出的问题。⑤ **AR 掌心不出模型修复**：`ARFrame.displayTransform` 返回的视口坐标是归一化值，此前被当作点直接用于 raycast/unproject（导致世界点几乎无效）；现已乘 view bounds，并移除 unproject 失败时回退到相机原点的错误 fallback、按关节置信度补足手部 confidence、将 LiDAR 深度 clamp 到 0.22–0.95m、改用 miniRoot 显隐而非禁用 AnchorEntity、延长识别样本寿命到 0.5s。CI run #90 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #23 发布 **1.0 (23)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**以上为代码级修复与编译/合成状态机测试通过，仍需真机确认**：AR 掌心跟随、前后摄释放方向、手出镜头停止的体感、镜头扭曲强度与前方输出效果都未完成真机验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
