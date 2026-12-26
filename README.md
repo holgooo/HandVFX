@@ -47,6 +47,8 @@
 
 > 2026-12-26 **build 28（HOLD 小树改相机空间锚定，停止上方↔手掌跳动）**：build 27 诊断显示 `hand=Y conf=1.00` 持续、`vp` 已基本稳定在约(200,480)，但 `world.z` 仍在 -0.19…+0.20 之间跳（相机姿态/世界锚点重投影导致），说明手持微缩树不应跟随世界锚点。改为：HOLD 跟随阶段使用 `AnchorEntity(.camera)`，微缩小树根节点放在相机局部坐标 `smoothedCameraSpacePoint + (0, 0.035, 0.10)`（相机空间 x右/y上/−z向场景；固定深度0.42m，向镜头前移0.10m），位置在相机空间 EMA 平滑（α=0.18），不再使用 world anchor 驱动小树；放手后仍用世界空间 raycast + `ARAnchor` 放置最终圣诞树并恢复背景遮挡。CI run #101 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #28 发布 **1.0 (28)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**真机稳定性仍待用户 build 28 确认**；固定深度会牺牲一点真实深度感，但应消除上下跳动。
 
+> 2026-12-26 **build 29（3DGS Metal 实时渲染验证探针）**：按 Mobile-GS 的「无排序、深度加权顺序无关合成」思路做了最小可运行验证（**仅探针，不是完整 Mobile-GS**）：新增 `Splat/`（`SplatGPU`、程序化等向高斯球 `SplatSample`、运行时编译 Metal `SplatShaders`、`SplatRenderCore` + `SplatLabController`）与 `Views/SplatLabView`；从 **设置 → 3DGS 实时渲染验证 → 打开 3DGS 性能探针** 进入，进入前暂停二维相机。GPU 每帧用 instanced quad 光栅化高斯（等向、3σ 半径），公式按 Eq.2–3 简化为 φ=1 的深度/尺度权重，两个 rgba16Float 附件分别累加 `Σc·α·w / Σα·w` 与透射率乘积 `∏(1−α)`，全屏 composite 与深色背景合成；**无 MLP 视角增强、无 SH 蒸馏/量化、无 tile、不排序**。HUD 显示 FPS、GPU 完成时间（command buffer gpuStart/End EMA）、CPU 提交耗时、原生 drawable 分辨率；可切 5k / 20k / 50k / 100k 高斯，自动相机环绕。新增 `SplatRenderTests`：样本数量/数值、运行时 Metal shader 编译、512² 离屏渲染可见像素（真实 Metal 管线 + MRT 混合）。CI run #103 模拟器测试（含新 Metal 测试）与 device SDK 编译通过；`TestFlight upload` run #29 发布 **1.0 (29)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**这是性能探针，不代表真实 3DGS 资产/Mobile-GS 画质；iPhone 真机帧率与热稳定待用户实测反馈。**
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
