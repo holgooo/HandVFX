@@ -126,7 +126,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             let anchor = AnchorEntity(world: .zero)
             let root = miniUnit.clone(recursive: true)
             anchor.addChild(root)
-            anchor.isEnabled = false
+            root.isEnabled = false
             miniAnchor = anchor
             miniRoot = root
             arView.scene.addAnchor(anchor)
@@ -185,7 +185,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         }
 
         if isModelReady {
-            let handValid = latestHand.map { now - $0.timestamp < 0.30 } ?? false
+            let handValid = latestHand.map { now - $0.timestamp < 0.50 } ?? false
             if !handValid { latestHand = nil }
             var handWorld: SIMD3<Float>?
             var handScreen: SIMD2<Float>?
@@ -195,11 +195,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             var surfaceDistance: Float?
             if handValid, let hand = latestHand {
                 let sampledDepth = sceneDepthMeters(in: frame, uprightTopLeft: hand.normalizedTopLeft)
-                handWorld = unproject(viewPoint: hand.viewPoint, frame: frame, depth: sampledDepth ?? 0.45)
-                handScreen = SIMD2<Float>(Float(hand.viewPoint.x), Float(hand.viewPoint.y))
+                let viewPoint = viewPoint(for: hand, in: frame)
+                let usableDepth = sampledDepth.map { min(0.95, max(0.22, $0)) } ?? 0.45
+                handWorld = unproject(viewPoint: viewPoint, frame: frame, depth: usableDepth)
+                handScreen = SIMD2<Float>(Float(viewPoint.x), Float(viewPoint.y))
                 handOpen = hand.openness > 1.45
                 handConfidence = hand.confidence
-                if let hit = raycastSurface(at: hand.viewPoint) {
+                if let hit = raycastSurface(at: viewPoint) {
                     surfacePoint = hit.point
                     surfaceDistance = hit.distance
                 }
@@ -281,12 +283,35 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             x: CGFloat(palmX) * viewSize.width,
             y: CGFloat(1.0 - palmY) * viewSize.height
         )
+        let poseConfidence = max(
+            Float(observation.confidence),
+            min(Float(wrist.confidence), Float(middleMCP.confidence))
+        )
         latestHand = HandInfo(
             viewPoint: viewPoint,
             normalizedTopLeft: SIMD2<Float>(Float(palmX), Float(1.0 - palmY)),
             openness: openness,
-            confidence: Float(observation.confidence), timestamp: timestamp
+            confidence: poseConfidence, timestamp: timestamp
         )
+    }
+
+    /// Maps the upright portrait Vision point back into the raw landscape
+    /// capture orientation, then uses ARKit's aspect-fill displayTransform so
+    /// the unprojection/raycast pixel matches the hand the user sees.
+    private func viewPoint(for hand: HandInfo, in frame: ARFrame) -> CGPoint {
+        let viewSize = arView.bounds.size
+        guard viewSize.width > 1, viewSize.height > 1 else { return hand.viewPoint }
+        let rawNormalized = CGPoint(
+            x: CGFloat(hand.normalizedTopLeft.y),
+            y: CGFloat(1.0 - hand.normalizedTopLeft.x)
+        )
+        let mappedNormalized = rawNormalized.applying(
+            frame.displayTransform(for: .portrait, viewportSize: viewSize)
+        )
+        guard mappedNormalized.x.isFinite, mappedNormalized.y.isFinite else { return hand.viewPoint }
+        // displayTransform returns normalized points in the view's coordinate
+        // space; ARView raycast/unprojectPoint need points, not 0...1.
+        return CGPoint(x: mappedNormalized.x * viewSize.width, y: mappedNormalized.y * viewSize.height)
     }
 
     /// Samples LiDAR sceneDepth for the upright portrait Vision point. The
@@ -311,15 +336,16 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         return value
     }
 
-    private func unproject(viewPoint: CGPoint, frame: ARFrame, depth: Float) -> SIMD3<Float> {
+    private func unproject(viewPoint: CGPoint, frame: ARFrame, depth: Float) -> SIMD3<Float>? {
+        let viewSize = arView.bounds.size
+        guard viewSize.width > 1, viewSize.height > 1 else { return nil }
         var plane = matrix_identity_float4x4
         plane.columns.3 = SIMD4<Float>(0, 0, -depth, 1)
         let worldPlane = simd_mul(frame.camera.transform, plane)
         guard let world = frame.camera.unprojectPoint(
-            viewPoint, ontoPlane: worldPlane, orientation: .portrait, viewportSize: arView.bounds.size
+            viewPoint, ontoPlane: worldPlane, orientation: .portrait, viewportSize: viewSize
         ) else {
-            let camera = frame.camera.transform.columns.3
-            return SIMD3<Float>(camera.x, camera.y, camera.z)
+            return nil
         }
         return SIMD3<Float>(world.x, world.y, world.z)
     }
@@ -343,12 +369,12 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             break
         case .spawnMini(let world), .updateMini(let world):
             guard let miniAnchor else { return }
-            miniAnchor.isEnabled = true
+            miniRoot?.isEnabled = true
             miniAnchor.position = world + SIMD3<Float>(0, 0.035, 0)
         case .cancelMini:
-            miniAnchor?.isEnabled = false
+            miniRoot?.isEnabled = false
         case .placeTree(let point):
-            miniAnchor?.isEnabled = false
+            miniRoot?.isEnabled = false
             placeTree(at: point)
         case .beginGrow:
             if treeRoot == nil, let point = state.placedPoint { placeTree(at: point) }

@@ -38,9 +38,11 @@ enum HollowPurpleConfig {
     static let singleExitFactor: Float = 0.78
     static let singleConvergeStartFactor: Float = 1.40
     static let singleReleaseFactor: Float = 1.05
-    static let singlePushGrowth: Float = 0.10
-    static let singlePushSustain: Double = 0.06
+    static let singlePushGrowth: Float = 0.065
+    static let singlePushSustain: Double = 0.045
+    static let singlePushSpeed: Float = 1.65
     static let singleLostCancel: Double = 2.0
+    static let outOfViewGrace: Double = 0.15
     static let referenceWidth: Float = 1280
     static let maxParticles = 1500
     static let gatherBlue = SIMD4<Float>(70.0 / 255, 150.0 / 255, 1, 1)
@@ -162,6 +164,7 @@ final class HollowPurpleStateMachine {
     private var closeSince: Double?
     private var lastBothHandsAt: Double = 0
     private var lastFirstSeenAt: Double = 0
+    private var lastAnyHandSeenAt: Double = 0
     private var firstHandKey: String?
     private var blueStartedAt: Double = 0
     private var redEnteredAt: Double?
@@ -193,6 +196,7 @@ final class HollowPurpleStateMachine {
     private var leftSpeed: Float = 0
     private var rightSpeed: Float = 0
     private var sizeHistory: [(time: Double, size: Float)] = []
+    private var usesFrontCamera = false
     private var gatherAccumulator: Float = 0
     private var chargeAccumulator: Float = 0
     private(set) var particles: [HollowParticle] = []
@@ -227,6 +231,7 @@ final class HollowPurpleStateMachine {
         closeSince = nil
         lastBothHandsAt = time
         lastFirstSeenAt = time
+        lastAnyHandSeenAt = time
         firstHandKey = nil
         blueStartedAt = time
         redEnteredAt = nil
@@ -276,11 +281,13 @@ final class HollowPurpleStateMachine {
 
     /// Advances by real time (not frame count). Call once per render tick.
     @discardableResult
-    func update(hands: [HandObservation], at now: Double, aspect: Float) -> HollowPurpleRenderState {
+    func update(hands: [HandObservation], at now: Double, aspect: Float, isFrontCamera: Bool = false) -> HollowPurpleRenderState {
         let dt = lastUpdate.map { max(0, min(now - $0, 0.1)) } ?? 0
         lastUpdate = now
         resolvedAspect = max(0.2, aspect)
+        usesFrontCamera = isFrontCamera
         let rawHands = makeHands(from: hands)
+        if !hands.isEmpty { lastAnyHandSeenAt = now }
         if firstHandKey == nil, phase == .idle, let first = rawHands.first {
             // The first hand that enters owns the blue orb. It may be either the
             // physical left or right hand; internal slot "left" means first.
@@ -293,6 +300,7 @@ final class HollowPurpleStateMachine {
             pushReleaseSince = nil
             convergenceProgress = 0
             lastFirstSeenAt = now
+            lastAnyHandSeenAt = now
             phase = .gather
             phaseStartedAt = now
             gatherElapsed = 0
@@ -345,6 +353,14 @@ final class HollowPurpleStateMachine {
 
         let bothValid = filteredBoth
         if bothValid { lastBothHandsAt = now }
+        // If the physical hand leaves the camera during an in-hand phase, the
+        // effect must stop promptly instead of hanging around for the old 2s
+        // landmark-dropout grace. A launched orb finishes its flight/impact.
+        let isInHandPhase: Bool = phase == .gather || phase == .charge || phase == .release
+        if isInHandPhase, hands.isEmpty, now - lastAnyHandSeenAt > HollowPurpleConfig.outOfViewGrace {
+            pushReleaseSince = nil
+            cancelGather(at: now)
+        }
         let handScale = max(0.05, left?.size ?? 0.12)
         let gatherDistanceUse = singleHandMode
             ? min(0.11, max(0.045, handScale * HollowPurpleConfig.singleFuseFactor))
@@ -454,7 +470,10 @@ final class HollowPurpleStateMachine {
                     }
                     if bothValid {
                         let pinched = tipDistance <= gatherExitUse
-                        let pushing = pinched && growth > HollowPurpleConfig.singlePushGrowth
+                        let pushing = pinched && (
+                            growth > HollowPurpleConfig.singlePushGrowth ||
+                            (speed > HollowPurpleConfig.singlePushSpeed && chargeElapsed > 0.12)
+                        )
                         if pushing {
                             if pushReleaseSince == nil { pushReleaseSince = now }
                             if now - (pushReleaseSince ?? now) >= HollowPurpleConfig.singlePushSustain {
@@ -659,12 +678,26 @@ final class HollowPurpleStateMachine {
             dy = (mid.y - prevMid.y) / resolvedAspect
         }
         let magnitude = hpLength(dx, dy)
-        if directionSpeed > 0.15, magnitude > 0.0001 {
+        if usesFrontCamera {
+            // In a mirrored front-camera preview, pushing a palm toward the lens
+            // expands it radially outward; using that velocity made the orb fly
+            // toward the viewer/lens. Front camera always fires into the scene
+            // (upward toward the portrait vanishing point), never radially out.
+            dx = 0.5 - mid.x
+            dy = (0.16 - mid.y) / resolvedAspect
+            let m = max(0.15, hpLength(dx, dy))
+            flightDirection = SIMD2(dx / m, dy / m)
+        } else if directionSpeed > 0.09, magnitude > 0.015 {
             flightDirection = SIMD2(dx / magnitude, dy / magnitude)
         } else {
+            // Aim at a point slightly above screen centre. Aiming exactly at
+            // the centre produced a zero vector when the charged hand was near
+            // centre, leaving the orb stuck. The minimum length guarantees a
+            // readable forward/up throw for every back-camera release.
             dx = 0.5 - mid.x
-            dy = (0.5 - mid.y) / resolvedAspect
-            let m = max(0.0001, hpLength(dx, dy))
+            dy = (0.30 - mid.y) / resolvedAspect
+            var m = hpLength(dx, dy)
+            if m < 0.06 { dx = 0; dy = -1; m = 1 }
             flightDirection = SIMD2(dx / m, dy / m)
         }
         // Clamp the visible throw range to the frame margins so the projectile

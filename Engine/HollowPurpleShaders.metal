@@ -362,7 +362,20 @@ fragment float4 hp_composite_fragment(
     if (u.post.z > 0.0001) {
         float2 d = uv - u.purple.xy;
         float r = length(d);
-        distortion = d / max(r, 0.0001) * sin(r * 72.0 - u.timing.x * 8.0) * 0.0045 * u.post.z;
+        float2 dir = d / max(r, 0.0001);
+        float active = saturate(u.purple.w);
+        float lens = exp(-r * r * 30.0);
+        // Charge: a travelling ripple plus a real radial lens pull around the
+        // plasma orb, and an opposing tangential swirl that folds the room
+        // around it instead of only wobbling the night. These are camera UV
+        // displacements, so the physical hand/background visibly warps.
+        float wave = sin(r * 72.0 - u.timing.x * 8.0) * 0.0105
+                   + sin(r * 31.0 + u.timing.x * 3.7) * 0.0040;
+        distortion += dir * wave * u.post.z;
+        distortion += dir * lens * (0.016 + 0.022 * active) * u.post.z;
+        distortion += float2(-dir.y, dir.x)
+                    * (lens * 0.021 + sin(r * 44.0 - u.timing.x * 6.0) * 0.0045)
+                    * u.post.z * (0.30 + 0.70 * active);
     }
     // IMPACT: a travelling compression front bends camera pixels around the
     // collision point, followed by two decaying spatial ripples. This is a UV
@@ -370,19 +383,25 @@ fragment float4 hp_composite_fragment(
     // wobble as the shock passes.
     float impactAge = u.feedback.z;
     float impactShade = 0.0;
-    if (impactAge >= 0.0 && impactAge < 1.05) {
+    if (impactAge >= 0.0 && impactAge < 1.22) {
         float2 d = uv - u.purple.xy;
         float2 dw = float2(d.x, d.y / aspect);
         float r = max(0.0001, length(dw));
         float2 dirW = dw / r;
-        float front = 0.04 + 1.45 * impactAge;
-        float band = exp(-pow((r - front) / 0.070, 2.0));
+        float front = 0.035 + 1.56 * impactAge;
+        float band = exp(-pow((r - front) / 0.088, 2.0));
         float behind = max(0.0, front - r);
-        float tail = exp(-behind * 5.2) * sin(behind * 78.0 - impactAge * 22.0);
-        float fade = exp(-impactAge * 1.7) * saturate(u.gather.w);
+        float tail = exp(-behind * 4.3) * sin(behind * 86.0 - impactAge * 24.0);
+        float fade = exp(-impactAge * 1.32) * saturate(u.gather.w);
         float2 offsetUV = float2(dirW.x, dirW.y * aspect);
-        distortion -= offsetUV * (band * 0.020 + tail * 0.010) * fade;
-        impactShade = exp(-pow((r - front) / 0.19, 2.0)) * fade;
+        distortion -= offsetUV * (band * 0.046 + tail * 0.021) * fade;
+        // Add a twisting/folding inner field behind the shock front. The
+        // lens-like r² term is strongest near the impact core and decays with
+        // distance, giving the whole frame a brief gravity-well distortion.
+        float twist = sin(r * 56.0 - impactAge * 27.0) * fade * exp(-r * 3.1);
+        distortion += float2(-dirW.x, dirW.y * aspect) * twist * 0.024;
+        distortion -= offsetUV * exp(-r * r * 17.0) * fade * 0.022;
+        impactShade = exp(-pow((r - front) / 0.21, 2.0)) * fade;
     }
     float2 suv = clamp(uv + distortion, float2(0.001), float2(0.999));
 

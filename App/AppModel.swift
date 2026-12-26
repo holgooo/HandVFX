@@ -427,7 +427,9 @@ final class AppModel: ObservableObject {
             applyHollowVisualParams()
             let hands = age <= 0.15 ? latestTracking.hands : []
             let nativeStart = DispatchTime.now().uptimeNanoseconds
-            let nativeState = hollowStateMachine.update(hands: hands, at: time, aspect: aspect)
+            let nativeState = hollowStateMachine.update(
+                hands: hands, at: time, aspect: aspect, isFrontCamera: facing == .front
+            )
             hollowLastStateMs = Double(DispatchTime.now().uptimeNanoseconds - nativeStart) / 1_000_000
             if nativeState.phase != lastHollowPhase {
                 logDiagnostic("虚式·茈 状态 → \(nativeState.phase.rawValue) · charge=\(String(format: "%.2f", nativeState.charge))")

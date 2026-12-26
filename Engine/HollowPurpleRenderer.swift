@@ -298,7 +298,7 @@ final class HollowPurpleRenderer: @unchecked Sendable {
             glow * (energyPhase ? 0.82 : 0),
             state.phase == .flight ? 0.55 + 0.35 * state.flightProgress
                 : (state.phase == .impact ? 0.42 * impactFade : 0),
-            state.phase == .charge ? 0.22 * state.charge : (state.phase == .flight ? 0.26 : 0),
+            state.phase == .charge ? 0.36 * state.charge : (state.phase == .flight ? 0.36 : 0),
             state.phase == .flight ? 0.35 + 0.45 * state.flightProgress
                 : (state.phase == .impact ? 0.62 * impactFade : 0)
         )

@@ -242,7 +242,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertTrue(released, "A pinched palm-size push toward the camera must release the orb")
     }
 
-    func testSingleHandChargeSurvivesTrackingDropouts() {
+    func testSingleHandBriefDropoutSurvivesButHandOutsideStopsCharge() {
         let machine = HollowPurpleStateMachine()
         var time = 0.0
         let pinched = singleHand(indexTip: 0.56, thumbTip: 0.51)
@@ -251,14 +251,82 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             machine.update(hands: pinched, at: time, aspect: aspect)
         }
         XCTAssertEqual(machine.phase, .charge)
-        // Brief primary-hand loss (0.8s) is below the 2s single-hand grace.
-        for _ in 0..<40 { time += 0.02; machine.update(hands: [], at: time, aspect: aspect) }
-        XCTAssertEqual(machine.phase, .charge, "A tracking dropout must not end the effect immediately")
+        // A very brief tracking flicker (80ms) is below the 150ms grace.
+        for _ in 0..<4 { time += 0.02; machine.update(hands: [], at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .charge, "A brief tracking flicker must not end the effect")
+        // Reacquire, then take the physical hand out of the camera (>150ms).
+        for _ in 0..<8 { time += 0.02; machine.update(hands: pinched, at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .charge)
+        for _ in 0..<12 { time += 0.02; machine.update(hands: [], at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .idle, "Hand outside camera must stop the in-hand effect promptly")
+        XCTAssertEqual(machine.lastCharge, 0)
+        XCTAssertEqual(machine.particles.count, 0)
+    }
+
+    func testHandOutsideDuringGatherAlsoStops() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let open = singleHand(indexTip: 0.56, thumbTip: 0.38)
+        for _ in 0..<5 { time += 0.02; machine.update(hands: open, at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .gather)
+        for _ in 0..<12 { time += 0.02; machine.update(hands: [], at: time, aspect: aspect) }
+        XCTAssertEqual(machine.phase, .idle)
+    }
+
+    func testSingleHandChargeContinuesWhenOnlyThumbLandmarkDrops() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let pinched = singleHand(indexTip: 0.56, thumbTip: 0.51)
+        while machine.phase != .charge && time < 4 {
+            time += 0.02
+            machine.update(hands: pinched, at: time, aspect: aspect)
+        }
+        XCTAssertEqual(machine.phase, .charge)
         // Thumb landmark dropout while the real hand is still visible: charge continues.
         let noThumb = singleHand(indexTip: 0.56, thumbTip: 0.51, thumbValid: false)
         for _ in 0..<50 { time += 0.02; machine.update(hands: noThumb, at: time, aspect: aspect) }
         XCTAssertEqual(machine.phase, .charge)
         XCTAssertGreaterThan(machine.lastCharge, 0.65, "Charge should continue while the real hand is tracked")
+    }
+
+    func testFrontCameraReleaseAimsIntoSceneAndBackCameraDirectionIsNeverZero() {
+        let machine = HollowPurpleStateMachine()
+        var time = 0.0
+        let pinched = singleHand(indexTip: 0.56, thumbTip: 0.51)
+        while machine.phase != .charge && time < 4 {
+            time += 0.02
+            machine.update(hands: pinched, at: time, aspect: aspect, isFrontCamera: true)
+        }
+        XCTAssertEqual(machine.phase, .charge)
+        let pushed = singleHand(indexTip: 0.56, thumbTip: 0.51, size: 0.15)
+        var state: HollowPurpleRenderState?
+        var released = false
+        for _ in 0..<100 {
+            time += 0.02
+            state = machine.update(hands: pushed, at: time, aspect: aspect, isFrontCamera: true)
+            if machine.phase == .release { released = true; break }
+        }
+        XCTAssertTrue(released)
+        let frontDirection = state?.flightDirection ?? .zero
+        XCTAssertGreaterThan(sqrt(frontDirection.x * frontDirection.x + frontDirection.y * frontDirection.y), 0.9)
+        XCTAssertLessThan(frontDirection.y, -0.15, "Front-camera release must point away from the lens, into the scene")
+
+        let backMachine = HollowPurpleStateMachine()
+        time = 0.0
+        while backMachine.phase != .charge && time < 4 {
+            time += 0.02
+            backMachine.update(hands: pinched, at: time, aspect: aspect)
+        }
+        var backState: HollowPurpleRenderState?
+        for _ in 0..<100 {
+            time += 0.02
+            backState = backMachine.update(hands: pushed, at: time, aspect: aspect)
+            if backMachine.phase == .release { break }
+        }
+        XCTAssertEqual(backMachine.phase, .release)
+        let backDirection = backState?.flightDirection ?? .zero
+        XCTAssertGreaterThan(sqrt(backDirection.x * backDirection.x + backDirection.y * backDirection.y), 0.9, "Centered release must not produce a zero direction")
+        XCTAssertLessThan(backDirection.y, -0.1)
     }
 
     func testSingleHandNeedsPrimaryIndexNotOnlyThumb() {
