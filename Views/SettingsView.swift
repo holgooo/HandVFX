@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var showRestoreConfirm = false
     @State private var showDiagnostics = false
     @State private var showModelLibrary = false
+    @State private var showSplatLab = false
 
     var body: some View {
         ZStack {
@@ -19,6 +20,7 @@ struct SettingsView: View {
                     reviewerSection
                     librarySection
                     modelSection
+                    splatSection
                     diagnosticsSection
                     aboutSection
                 }
@@ -45,6 +47,11 @@ struct SettingsView: View {
                 Color.black.ignoresSafeArea()
                     .overlay(Text("本地 3D 模型库不可用").foregroundStyle(.white))
             }
+        }
+        .fullScreenCover(isPresented: $showSplatLab, onDismiss: {
+            model.resumeCameraAfterExclusiveFeature()
+        }) {
+            SplatLabView()
         }
     }
 
@@ -232,6 +239,26 @@ struct SettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.orange)
             }
+        }
+    }
+
+    private var splatSection: some View {
+        settingsCard(title: "3DGS 实时渲染验证", eyebrow: "Mobile Gaussian Probe") {
+            Text("打开一个独立 Metal 探针：无排序、深度加权的顺序无关高斯合成，可切换 5k / 20k / 50k / 100k 个等向高斯。只用于测你这台 iPhone 的原生分辨率帧率与热稳定，不是完整的 Mobile-GS 质量实现。进入时会暂停二维特效相机。")
+                .font(.system(size: 12))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if model.suspendCameraForExclusiveFeature() {
+                    showSplatLab = true
+                }
+            } label: {
+                Label("打开 3DGS 性能探针", systemImage: "circle.hexagongrid.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
         }
     }
 
