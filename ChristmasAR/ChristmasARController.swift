@@ -459,7 +459,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     private func positionMiniTree() {
         guard let miniRoot, let local = smoothedCameraSpacePoint else { return }
-        miniRoot?.isEnabled = true
+        miniRoot.isEnabled = true
         // Camera space: +x right, +y up, -z into the scene. Raise slightly
         // above the palm and pull 10cm toward the lens so the reconstruction
         // mesh cannot occlude it; this is an overlay-like held state.
