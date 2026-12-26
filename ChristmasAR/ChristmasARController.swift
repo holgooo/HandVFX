@@ -37,6 +37,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private var starEntity: Entity?
     private var groundGlow: ModelEntity?
     private var growthParticles: [GrowthParticle] = []
+    private var groundRays: [ModelEntity] = []
     private var frameDelta: Float = 0
 
     private var latestFrame: ARFrame?
@@ -388,6 +389,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         anchorEntity.addChild(glow)
         groundGlow = glow
         setupGrowthParticles(on: anchorEntity)
+        setupGroundRays(on: anchorEntity)
         anchorEntity.addChild(root)
         arView.scene.addAnchor(anchorEntity)
         placedAnchor = anchor
@@ -406,6 +408,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         starEntity = nil
         groundGlow = nil
         growthParticles.removeAll()
+        groundRays.removeAll()
     }
 
     private func updateTreeTransform() {
@@ -420,10 +423,45 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         updateGrowthEffects()
     }
 
-    private func makeStarEntity() -> ModelEntity {
-        let mesh = MeshResource.generateSphere(radius: 0.045)
+    private func makeStarEntity() -> Entity {
+        let root = Entity()
         let material = UnlitMaterial(color: UIColor(red: 1.0, green: 0.86, blue: 0.35, alpha: 1.0))
-        return ModelEntity(mesh: mesh, materials: [material])
+        let center = ModelEntity(
+            mesh: MeshResource.generateSphere(radius: 0.042), materials: [material]
+        )
+        root.addChild(center)
+        let bars: [(SIMD3<Float>, Float)] = [
+            (SIMD3<Float>(0.18, 0.022, 0.022), 0),
+            (SIMD3<Float>(0.022, 0.18, 0.022), 0),
+            (SIMD3<Float>(0.155, 0.018, 0.022), .pi / 4),
+            (SIMD3<Float>(0.155, 0.018, 0.022), -.pi / 4),
+        ]
+        for (size, angle) in bars {
+            let bar = ModelEntity(
+                mesh: MeshResource.generateBox(size: size, majorCornerRadius: 0.004, minorCornerRadius: 0.004),
+                materials: [material]
+            )
+            bar.orientation = simd_quatf(angle: angle, axis: SIMD3<Float>(0, 0, 1))
+            root.addChild(bar)
+        }
+        return root
+    }
+
+    private func setupGroundRays(on anchor: AnchorEntity) {
+        groundRays.removeAll()
+        let mesh = MeshResource.generateBox(
+            size: SIMD3<Float>(0.012, 0.003, 0.48),
+            majorCornerRadius: 0.001, minorCornerRadius: 0.001
+        )
+        let material = UnlitMaterial(color: UIColor(red: 0.34, green: 1.0, blue: 0.56, alpha: 1.0))
+        for index in 0..<8 {
+            let ray = ModelEntity(mesh: mesh, materials: [material])
+            let angle = Float(index) * (.pi / 4)
+            ray.orientation = simd_quatf(angle: angle, axis: SIMD3<Float>(0, 1, 0))
+            ray.isEnabled = false
+            anchor.addChild(ray)
+            groundRays.append(ray)
+        }
     }
 
     private func setupGrowthParticles(on anchor: AnchorEntity) {
@@ -449,6 +487,12 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     private func resetGrowthEffects() {
         groundGlow?.isEnabled = true
+        for (index, ray) in groundRays.enumerated() {
+            let angle = Float(index) * (.pi / 4)
+            ray.isEnabled = true
+            ray.scale = SIMD3<Float>(1, 1, 0.12)
+            ray.position = SIMD3<Float>(sin(angle) * 0.24 * 0.12, 0.004, cos(angle) * 0.24 * 0.12)
+        }
         for index in growthParticles.indices {
             growthParticles[index].age = -Float(index) * 0.045
             growthParticles[index].entity.isEnabled = false
@@ -459,6 +503,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private func updateGrowthEffects() {
         guard state.phase == .grow else {
             groundGlow?.isEnabled = false
+            for ray in groundRays { ray.isEnabled = false }
             for particle in growthParticles { particle.entity.isEnabled = false }
             return
         }
@@ -467,6 +512,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             groundGlow.isEnabled = progress < 0.72
             let spread = Float(0.06 + 0.58 * min(1, progress / 0.62))
             groundGlow.scale = SIMD3<Float>(spread, 0.004, spread)
+        }
+        let rayLength = Float(0.12 + 0.88 * min(1, progress / 0.62))
+        for (index, ray) in groundRays.enumerated() {
+            ray.isEnabled = progress < 0.90
+            let angle = Float(index) * (.pi / 4)
+            ray.scale = SIMD3<Float>(1, 1, rayLength)
+            ray.position = SIMD3<Float>(sin(angle) * 0.24 * rayLength, 0.004, cos(angle) * 0.24 * rayLength)
         }
         for index in growthParticles.indices {
             growthParticles[index].age += frameDelta
