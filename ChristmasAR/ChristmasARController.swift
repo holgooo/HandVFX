@@ -45,8 +45,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     private var latestFrame: ARFrame?
     private var latestHand: HandInfo?
-    private var smoothedHandWorld: SIMD3<Float>?
-    private var smoothedHandDepth: Float = 0.45
+    private var smoothedCameraSpacePoint: SIMD3<Float>?
     private var handBusy = false
     private var lastHandRequestTimestamp: TimeInterval = 0
     private let handQueue = DispatchQueue(label: "com.handvfx.christmasAR.hand", qos: .userInitiated)
@@ -135,7 +134,10 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             miniTemplate = miniUnit
             finalTemplate = makeUnitEntity(from: final, naturalHeight: finalNatural)
 
-            let anchor = AnchorEntity(world: .zero)
+            // The held starter tree is camera-relative (screen-space stable):
+            // world-anchor reprojection made it jump when ARKit's camera pose
+            // updated. Only the placed/growing tree becomes a world ARAnchor.
+            let anchor = AnchorEntity(.camera)
             let root = miniUnit.clone(recursive: true)
             anchor.addChild(root)
             root.isEnabled = false
@@ -200,8 +202,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             let handValid = latestHand.map { now - $0.timestamp < 0.50 } ?? false
             if !handValid {
                 latestHand = nil
-                smoothedHandWorld = nil
-                smoothedHandDepth = 0.45
+                smoothedCameraSpacePoint = nil
                 lastDiagnosticWorld = "-"
                 lastDiagnosticViewPoint = "-"
                 lastDiagnosticDepth = 0
@@ -220,12 +221,24 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                 // and jumping as the mesh updated; use one fixed depth instead.
                 let targetDepth: Float = 0.42
                 if let rawWorld = unproject(viewPoint: viewPoint, frame: frame, depth: targetDepth) {
-                    if let previous = smoothedHandWorld {
-                        smoothedHandWorld = previous * 0.84 + rawWorld * 0.16
+                    let inverseCamera = simd_inverse(frame.camera.transform)
+                    let rawLocal4 = simd_mul(
+                        inverseCamera,
+                        SIMD4<Float>(rawWorld.x, rawWorld.y, rawWorld.z, 1)
+                    )
+                    let rawLocal = SIMD3<Float>(rawLocal4.x, rawLocal4.y, rawLocal4.z)
+                    if let previous = smoothedCameraSpacePoint {
+                        smoothedCameraSpacePoint = previous * 0.82 + rawLocal * 0.18
                     } else {
-                        smoothedHandWorld = rawWorld
+                        smoothedCameraSpacePoint = rawLocal
                     }
-                    handWorld = smoothedHandWorld
+                    if let local = smoothedCameraSpacePoint {
+                        let world4 = simd_mul(
+                            frame.camera.transform,
+                            SIMD4<Float>(local.x, local.y, local.z, 1)
+                        )
+                        handWorld = SIMD3<Float>(world4.x, world4.y, world4.z)
+                    }
                 }
                 lastDiagnosticDepth = targetDepth
                 if let handWorld {
@@ -419,11 +432,11 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         switch action {
         case .none:
             break
-        case .spawnMini(let world):
+        case .spawnMini:
             setSceneOcclusion(false)
-            positionMiniTree(at: world)
-        case .updateMini(let world):
-            positionMiniTree(at: world)
+            positionMiniTree()
+        case .updateMini:
+            positionMiniTree()
         case .cancelMini:
             miniRoot?.isEnabled = false
             setSceneOcclusion(true)
@@ -444,16 +457,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         }
     }
 
-    private func positionMiniTree(at world: SIMD3<Float>) {
-        guard let miniAnchor else { return }
+    private func positionMiniTree() {
+        guard let miniRoot, let local = smoothedCameraSpacePoint else { return }
         miniRoot?.isEnabled = true
-        var position = world + SIMD3<Float>(0, 0.035, 0)
-        // Pull the starter tree slightly toward the lens, in front of the
-        // reconstructed palm surface.
-        if let column = latestFrame?.camera.transform.columns.2 {
-            position += SIMD3<Float>(column.x, column.y, column.z) * 0.10
-        }
-        miniAnchor.position = position
+        // Camera space: +x right, +y up, -z into the scene. Raise slightly
+        // above the palm and pull 10cm toward the lens so the reconstruction
+        // mesh cannot occlude it; this is an overlay-like held state.
+        miniRoot.position = local + SIMD3<Float>(0, 0.035, 0.10)
     }
 
     /// Scene reconstruction occlusion is valuable for a placed tree, but while
