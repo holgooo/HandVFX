@@ -23,6 +23,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     @Published private(set) var growDisplayProgress: Double = 0
     @Published private(set) var handVisible = false
     @Published private(set) var planeVisible = false
+    @Published private(set) var fps: Int = 0
+    @Published private(set) var degradedMode = false
 
     private let state = ChristmasARStateMachine()
     private var miniAnchor: AnchorEntity?
@@ -32,6 +34,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private var placedAnchor: ARAnchor?
     private var placedAnchorEntity: AnchorEntity?
     private var treeRoot: Entity?
+    private var starEntity: Entity?
 
     private var latestFrame: ARFrame?
     private var latestHand: HandInfo?
@@ -40,9 +43,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private let handQueue = DispatchQueue(label: "com.handvfx.christmasAR.hand", qos: .userInitiated)
     private var didStart = false
     private var lastProcessedTimestamp: TimeInterval?
+    private var fpsEMA: Double = 0
+    private var lastThermalCheck: TimeInterval = 0
+    private var lastPerformancePublish: TimeInterval = 0
 
     private struct HandInfo {
         var viewPoint: CGPoint
+        var normalizedTopLeft: SIMD2<Float>
         var openness: Float
         var confidence: Float
         var timestamp: TimeInterval
@@ -142,6 +149,22 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private func handleFrame(_ frame: ARFrame) {
         latestFrame = frame
         let now = frame.timestamp
+        if let previous = lastProcessedTimestamp {
+            let delta = now - previous
+            if delta > 0.001, delta < 0.5 {
+                let instant = 1.0 / delta
+                fpsEMA = fpsEMA == 0 ? instant : fpsEMA * 0.9 + instant * 0.1
+            }
+        }
+        if now - lastThermalCheck >= 1.0 {
+            lastThermalCheck = now
+            let thermal = ProcessInfo.processInfo.thermalState
+            degradedMode = ProcessInfo.processInfo.isLowPowerModeEnabled || thermal == .serious || thermal == .critical
+        }
+        if now - lastPerformancePublish >= 0.5 {
+            lastPerformancePublish = now
+            fps = Int(fpsEMA.rounded())
+        }
 
         if isModelReady {
             let handValid = latestHand.map { now - $0.timestamp < 0.30 } ?? false
@@ -153,7 +176,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             var surfacePoint: SIMD3<Float>?
             var surfaceDistance: Float?
             if handValid, let hand = latestHand {
-                handWorld = unproject(viewPoint: hand.viewPoint, frame: frame, depth: 0.45)
+                let sampledDepth = sceneDepthMeters(in: frame, uprightTopLeft: hand.normalizedTopLeft)
+                handWorld = unproject(viewPoint: hand.viewPoint, frame: frame, depth: sampledDepth ?? 0.45)
                 handScreen = SIMD2<Float>(Float(hand.viewPoint.x), Float(hand.viewPoint.y))
                 handOpen = hand.openness > 1.45
                 handConfidence = hand.confidence
@@ -174,7 +198,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         }
 
         // Vision runs at ~30Hz on a background queue, at most one request in flight.
-        if now - lastHandRequestTimestamp >= 1.0 / 30.0, !handBusy {
+        let handInterval = degradedMode ? 1.0 / 12.0 : 1.0 / 30.0
+        if now - lastHandRequestTimestamp >= handInterval, !handBusy {
             handBusy = true
             lastHandRequestTimestamp = now
             let pixelBuffer = frame.capturedImage
@@ -193,6 +218,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
                 }
             }
         }
+        lastProcessedTimestamp = now
     }
 
     nonisolated private static func detectHand(in pixelBuffer: CVPixelBuffer) -> VNHumanHandPoseObservation? {
@@ -238,9 +264,33 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             y: CGFloat(1.0 - palmY) * viewSize.height
         )
         latestHand = HandInfo(
-            viewPoint: viewPoint, openness: openness,
+            viewPoint: viewPoint,
+            normalizedTopLeft: SIMD2<Float>(Float(palmX), Float(1.0 - palmY)),
+            openness: openness,
             confidence: Float(observation.confidence), timestamp: timestamp
         )
+    }
+
+    /// Samples LiDAR sceneDepth for the upright portrait Vision point. The
+    /// depth map shares the raw landscape orientation of capturedImage, so the
+    /// normalized point is inverse-rotated before reading.
+    private func sceneDepthMeters(in frame: ARFrame, uprightTopLeft: SIMD2<Float>) -> Float? {
+        guard let depthMap = frame.sceneDepth?.depthMap else { return nil }
+        guard CVPixelBufferLockBaseAddress(depthMap, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
+        let width = CVPixelBufferGetWidth(depthMap)
+        let height = CVPixelBufferGetHeight(depthMap)
+        guard width > 0, height > 0, CVPixelBufferGetPixelFormatType(depthMap) == kCVPixelFormatType_DepthFloat32,
+              let base = CVPixelBufferGetBaseAddress(depthMap) else { return nil }
+        let u = min(1, max(0, uprightTopLeft.x))
+        let v = min(1, max(0, uprightTopLeft.y))
+        let rawX = min(width - 1, max(0, Int(v * Float(width))))
+        let rawY = min(height - 1, max(0, Int((1 - u) * Float(height))))
+        let row = base.advanced(by: rawY * CVPixelBufferGetBytesPerRow(depthMap))
+            .assumingMemoryBound(to: Float32.self)
+        let value = row[rawX]
+        guard value.isFinite, value > 0.10, value < 3.0 else { return nil }
+        return value
     }
 
     private func unproject(viewPoint: CGPoint, frame: ARFrame, depth: Float) -> SIMD3<Float> {
@@ -305,11 +355,16 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         if #available(iOS 18.0, *) {
             root.components.set(GroundingShadowComponent(castsShadow: true, receivesShadow: true))
         }
+        let star = makeStarEntity()
+        star.position = SIMD3<Float>(0, 1.06, 0)
+        star.isEnabled = false
+        root.addChild(star)
         anchorEntity.addChild(root)
         arView.scene.addAnchor(anchorEntity)
         placedAnchor = anchor
         placedAnchorEntity = anchorEntity
         treeRoot = root
+        starEntity = star
     }
 
     private func removePlacedTree() {
@@ -319,6 +374,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         placedAnchorEntity = nil
         placedAnchor = nil
         treeRoot = nil
+        starEntity = nil
     }
 
     private func updateTreeTransform() {
@@ -328,7 +384,14 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         let height = ChristmasARStateMachine.miniHeightMeters
             + (ChristmasARStateMachine.finalHeightMeters - ChristmasARStateMachine.miniHeightMeters) * Float(eased)
         treeRoot.scale = SIMD3<Float>(repeating: max(0.02, height))
+        starEntity?.isEnabled = state.growProgress > 0.82
         growDisplayProgress = eased
+    }
+
+    private func makeStarEntity() -> ModelEntity {
+        let mesh = MeshResource.generateSphere(radius: 0.045)
+        let material = UnlitMaterial(color: UIColor(red: 1.0, green: 0.86, blue: 0.35, alpha: 1.0))
+        return ModelEntity(mesh: mesh, materials: [material])
     }
 
     private static func easeOutBack(_ t: Double) -> Double {

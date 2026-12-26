@@ -87,7 +87,7 @@ struct ChristmasARContainerView: View {
 
     private var HUD: some View {
         VStack(spacing: 10) {
-            Text(phaseTitle)
+            Text("\(phaseTitle) · \(controller.fps) fps\(controller.degradedMode ? " · 节能降级" : "")")
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.78))
                 .textCase(.uppercase)
