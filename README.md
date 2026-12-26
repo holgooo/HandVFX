@@ -45,6 +45,8 @@
 
 > 2026-12-26 **build 27（按 build 26 真机诊断修掌心闪烁）**：诊断显示 HOLD 期间 `hand=Y conf=1.00` 持续，phase 没有频繁抖回 IDLE，但 `vp` 大幅摆动、`depth` 多数帧被 clamp 到 0.28m 下限，世界锚点随之在 0.4m 深度范围跳动，且 `plane` 时有时无；主因是**掌面 LiDAR 深度不稳定 + HOLD 时小树被 ARKit 手掌重建网格间歇遮挡/深度排序**，不是 Vision 丢失。修复：HOLD/跟随阶段固定使用 `0.42m` 深度（不再用噪声较大的逐帧 LiDAR 采样），世界点 EMA 平滑从 `α=0.22` 降为 `α=0.16`，小树前移 `10cm`，并且 **仅在 HOLD 期间关闭 sceneUnderstanding `.occlusion`**（放置到地面后恢复遮挡）。CI run #98 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #27 发布 **1.0 (27)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**真机效果待用户确认**；若仍有闪动，下一步关闭 `.collision` 或改用屏幕空间锚点/自己渲染小树。
 
+> 2026-12-26 **build 28（HOLD 小树改相机空间锚定，停止上方↔手掌跳动）**：build 27 诊断显示 `hand=Y conf=1.00` 持续、`vp` 已基本稳定在约(200,480)，但 `world.z` 仍在 -0.19…+0.20 之间跳（相机姿态/世界锚点重投影导致），说明手持微缩树不应跟随世界锚点。改为：HOLD 跟随阶段使用 `AnchorEntity(.camera)`，微缩小树根节点放在相机局部坐标 `smoothedCameraSpacePoint + (0, 0.035, 0.10)`（相机空间 x右/y上/−z向场景；固定深度0.42m，向镜头前移0.10m），位置在相机空间 EMA 平滑（α=0.18），不再使用 world anchor 驱动小树；放手后仍用世界空间 raycast + `ARAnchor` 放置最终圣诞树并恢复背景遮挡。CI run #101 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #28 发布 **1.0 (28)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**真机稳定性仍待用户 build 28 确认**；固定深度会牺牲一点真实深度感，但应消除上下跳动。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
