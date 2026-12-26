@@ -20,7 +20,6 @@ struct ModelLibraryView: View {
     @ObservedObject var repository: ModelRepository
 
     @State private var showImporter = false
-    @State private var showScanner = false
     @State private var message: ModelLibraryMessage?
     @State private var selection: ModelSelection?
     @State private var statusText: String?
@@ -95,14 +94,6 @@ struct ModelLibraryView: View {
             ModelDetailView(repository: repository, asset: selected.asset)
                 .environmentObject(appModel)
         }
-        .fullScreenCover(isPresented: $showScanner, onDismiss: {
-            appModel.resumeCameraAfterExclusiveFeature()
-        }) {
-            ScanFlowView(repository: repository) { asset in
-                statusText = "扫描完成：\(asset.name)"
-            }
-            .environmentObject(appModel)
-        }
         .alert(item: $message) { item in
             Alert(title: Text(item.title), message: Text(item.text), dismissButton: .default(Text("知道了")))
         }
@@ -118,32 +109,6 @@ struct ModelLibraryView: View {
                     .foregroundStyle(VFXTheme.textPrimary)
             }
             Spacer()
-            Button {
-                guard ScanSupport.isSupported else {
-                    message = ModelLibraryMessage(
-                        title: "此设备不支持扫描",
-                        text: "Object Capture 需要带 LiDAR 的 iPhone 真机，模拟器不支持。你仍然可以导入已有 USDZ / OBJ / STL 模型。"
-                    )
-                    return
-                }
-                guard appModel.suspendCameraForExclusiveFeature() else {
-                    message = ModelLibraryMessage(
-                        title: "现在不能扫描",
-                        text: "特效相机正在录制或保存，请先结束录制再开始 Object Capture。"
-                    )
-                    return
-                }
-                showScanner = true
-            } label: {
-                Label("扫描", systemImage: "cube.transparent")
-                    .font(.system(size: 13, weight: .bold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 38)
-                    .background(Color.green.opacity(0.18), in: Capsule())
-                    .overlay(Capsule().stroke(Color.green.opacity(0.45), lineWidth: 1))
-            }
-            .foregroundStyle(VFXTheme.textPrimary)
-            .disabled(repository.isImporting)
             Button {
                 showImporter = true
             } label: {
@@ -419,7 +384,7 @@ private struct ModelDetailView: View {
             infoRow("真实高度", String(format: "%.1f cm", asset.realHeightMeters * 100))
             infoRow("创建时间", asset.createdAt.formatted(date: .abbreviated, time: .shortened))
             if asset.needsHeightCalibration {
-                Text("该扫描模型的高度尚未标定，请填写真实高度。")
+                Text("该模型的高度尚未标定，请填写真实高度。")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.orange)
             }
@@ -434,7 +399,7 @@ private struct ModelDetailView: View {
             Text("真实高度标定")
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(VFXTheme.textPrimary)
-            Text("扫描/导入结果没有可信的真实尺寸。填写厘米数或拖滑杆；换算后的米数写入 realHeightMeters。")
+            Text("外部扫描/导入的模型没有可信的真实尺寸。填写厘米数或拖滑杆；换算后的米数写入 realHeightMeters。")
                 .font(.system(size: 12))
                 .foregroundStyle(VFXTheme.textMuted)
             HStack(spacing: 12) {

@@ -258,7 +258,7 @@ final class AppModel: ObservableObject {
     // MARK: - Camera configuration
 
     /// Stops the 2D capture pipeline before a feature that owns the camera
-    /// (Object Capture / AR) starts. Refuses while a recording is in progress.
+    /// (AR) starts. Refuses while a recording is in progress.
     @discardableResult
     func suspendCameraForExclusiveFeature() -> Bool {
         guard !isRecording, !isPreparingRecording, !isFinalizing else { return false }
