@@ -27,6 +27,8 @@
 
 > 2026-12-25 **Object Capture M2 代码已交付（build 17）**：新增 `ScanSessionController`（`ObjectCaptureSession` + `ObjectCaptureView` 引导采集、三高度层环、反馈提示、已拍张数、pass 计数、取消清理）、`PhotogrammetryReconstructor`（本地 `PhotogrammetrySession`，只使用 iOS 端唯一支持的 `.reduced` detail）、`ScanFlowView`（准备说明→识别取景框→开始扫描→三层环→封存→重建进度→自动导入模型库→真实高度标定），并从模型库标题栏「扫描」进入，扫描前暂停特效相机、退出后恢复。模型库 `ModelAsset.source` 支持 `.scanned`，扫描模型默认 `needsHeightCalibration=true`。CI run #73 模拟器测试 + generic iOS device 编译双通过（36 tests）；`TestFlight upload` run #17 上传 **1.0 (17)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**偏差/未完成**：当前 SDK 的 iOS `PhotogrammetrySession.Request.Detail` 只可用 `.reduced`，`.medium/.full` 编译不存在，因此本次 UI 只提供设备端 reduced；扫描生成的网格未减面/未生成 LOD，三角面 >300k 会被 M1 入库校验拒绝；真实 iPhone LiDAR 扫描、20–60 张覆盖与 3 分钟内重建未在真机验证。M3 AR 与 M4 仍待实现。
 
+> 2026-12-26 **AR 圣诞树玩法 M3 MVP（build 18）**：新增纯 Swift `ChristmasARStateMachine`（IDLE/HOLD/PLACE/GROW/DONE、0.3s 稳定、1.8s 生长、3s 后可重置、1s 冷却、无平面不落、太近/太远提示、抓取丢失取消）；新增 `ChristmasARController` + `ChristmasARView`（ARWorldTrackingConfiguration 水平平面检测、sceneReconstruction 网格遮挡/碰撞、environmentTexturing automatic、personSegmentationWithDepth/sceneDepth 请求、ARView raycast `.existingPlaneGeometry` 放置、`ARAnchor` 世界锚定、Vision 手部 30Hz 检测、模型掌心跟随、`Entity.load` 默认 USDZ、iOS18+ `GroundingShadowComponent`、高度 0.13m→2.2m 的 ease-out-back 生长与重置）；相机主页顶部新增「AR 圣诞树」入口，默认需要模型库有默认模型。CI run #79 模拟器测试与 generic iOS device 编译通过；`TestFlight upload` run #18 发布 **1.0 (18)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**M3 仅 MVP，未完成/未验证**：手部世界坐标目前用固定 0.45m 深度 unproject（未消费 LiDAR sceneDepth）、掌心朝上仅启发式/未严格判定、手缓慢移开触发放置未实现（目前稳定后张开手掌触发，手丢失取消）；DirectionalLight 色温/强度驱动、真实接触阴影、伪倒影/planar reflection、Bloom/暗角、落地扩张环/粒子/绿光带/星星点亮/裂纹、音效/CoreHaptics 均留到 M4；真机 AR 帧率/热/内存/遮挡/跟踪均未验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
