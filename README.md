@@ -29,6 +29,8 @@
 
 > 2026-12-26 **AR 圣诞树玩法 M3 MVP（build 18）**：新增纯 Swift `ChristmasARStateMachine`（IDLE/HOLD/PLACE/GROW/DONE、0.3s 稳定、1.8s 生长、3s 后可重置、1s 冷却、无平面不落、太近/太远提示、抓取丢失取消）；新增 `ChristmasARController` + `ChristmasARView`（ARWorldTrackingConfiguration 水平平面检测、sceneReconstruction 网格遮挡/碰撞、environmentTexturing automatic、personSegmentationWithDepth/sceneDepth 请求、ARView raycast `.existingPlaneGeometry` 放置、`ARAnchor` 世界锚定、Vision 手部 30Hz 检测、模型掌心跟随、`Entity.load` 默认 USDZ、iOS18+ `GroundingShadowComponent`、高度 0.13m→2.2m 的 ease-out-back 生长与重置）；相机主页顶部新增「AR 圣诞树」入口，默认需要模型库有默认模型。CI run #79 模拟器测试与 generic iOS device 编译通过；`TestFlight upload` run #18 发布 **1.0 (18)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**M3 仅 MVP，未完成/未验证**：手部世界坐标目前用固定 0.45m 深度 unproject（未消费 LiDAR sceneDepth）、掌心朝上仅启发式/未严格判定、手缓慢移开触发放置未实现（目前稳定后张开手掌触发，手丢失取消）；DirectionalLight 色温/强度驱动、真实接触阴影、伪倒影/planar reflection、Bloom/暗角、落地扩张环/粒子/绿光带/星星点亮/裂纹、音效/CoreHaptics 均留到 M4；真机 AR 帧率/热/内存/遮挡/跟踪均未验收。
 
+> 2026-12-26 **M3 polish / M4 部分（build 19）**：AR 手部世界位置优先从 `ARFrame.sceneDepth` 的 Float32 深度图读取（按 Vision `.right` 与 landscape raw 的旋转关系逆变换采样；无 LiDAR 深度或无效时回退固定 0.45m）；新增 FPS EMA 与 HUD 显示、低电量/serious/critical 热状态自动降级（只把 Vision 手部频率从30Hz降到12Hz并显示“节能降级”，**未控制 ARView 显示帧率降到30fps**）；树顶自动附加金色发光小球，GROW>82% 时点亮。CI run #81 模拟器测试与 device 编译通过；`TestFlight upload` run #19 发布 **1.0 (19)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**M4 仍未完成**：场景粒子/落地扩散环/泥土/绿光带/树顶真正星形发光体与 Bloom/暗角、DirectionalLight 色温强度驱动、伪倒影/planar reflection、CoreHaptics、音阶上行渐强、帧耗时/内存遥测与低电量30fps、真机3分钟热/帧率验收、深度采样正确性的真机验证都尚未做。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
