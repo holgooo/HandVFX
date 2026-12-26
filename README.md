@@ -43,6 +43,8 @@
 
 > 2026-12-26 **build 26（远程调试便利化）**：AR HUD 新增「复制诊断」按钮，一键写入系统剪贴板；报告包含 App build、模型名、当前 phase/hold/canPlace/fps/降级状态，以及最近约140条采样（约30秒；phase或手部可见性变化时立即记录，否则每0.25s一条），每条含时间、phase、手是否可见、置信度、viewPoint、平滑后worldPoint、depth、plane、held、place。用户粘贴发来即可远程判断是手检测、坐标映射、世界点、遮挡还是状态抖动。CI run #96 与 device 编译通过；`TestFlight upload` run #26 发布 **1.0 (26)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。本机为 Windows 且无 Xcode/usbmuxd/Apple Mobile Device 服务，无法像 macOS Xcode 那样通过 USB 直接 attach iPhone 调试器；可通过屏幕录制 + 复制诊断进行远程印证。
 
+> 2026-12-26 **build 27（按 build 26 真机诊断修掌心闪烁）**：诊断显示 HOLD 期间 `hand=Y conf=1.00` 持续，phase 没有频繁抖回 IDLE，但 `vp` 大幅摆动、`depth` 多数帧被 clamp 到 0.28m 下限，世界锚点随之在 0.4m 深度范围跳动，且 `plane` 时有时无；主因是**掌面 LiDAR 深度不稳定 + HOLD 时小树被 ARKit 手掌重建网格间歇遮挡/深度排序**，不是 Vision 丢失。修复：HOLD/跟随阶段固定使用 `0.42m` 深度（不再用噪声较大的逐帧 LiDAR 采样），世界点 EMA 平滑从 `α=0.22` 降为 `α=0.16`，小树前移 `10cm`，并且 **仅在 HOLD 期间关闭 sceneUnderstanding `.occlusion`**（放置到地面后恢复遮挡）。CI run #98 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #27 发布 **1.0 (27)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**真机效果待用户确认**；若仍有闪动，下一步关闭 `.collision` 或改用屏幕空间锚点/自己渲染小树。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
