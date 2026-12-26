@@ -213,21 +213,15 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
             var surfacePoint: SIMD3<Float>?
             var surfaceDistance: Float?
             if handValid, let hand = latestHand {
-                let sampledDepth = sceneDepthMeters(in: frame, uprightTopLeft: hand.normalizedTopLeft)
                 let viewPoint = viewPoint(for: hand, in: frame)
                 lastDiagnosticViewPoint = String(format: "(%.0f,%.0f)", viewPoint.x, viewPoint.y)
-                let targetDepth: Float
-                if let sampledDepth {
-                    let clamped = min(0.72, max(0.28, sampledDepth))
-                    smoothedHandDepth = smoothedHandDepth * 0.82 + clamped * 0.18
-                    targetDepth = smoothedHandDepth
-                } else {
-                    smoothedHandDepth = 0.45
-                    targetDepth = 0.45
-                }
+                // The starter tree only needs a stable, visible 3D anchor. Raw
+                // LiDAR samples at a flat palm were pinning to the 0.28m floor
+                // and jumping as the mesh updated; use one fixed depth instead.
+                let targetDepth: Float = 0.42
                 if let rawWorld = unproject(viewPoint: viewPoint, frame: frame, depth: targetDepth) {
                     if let previous = smoothedHandWorld {
-                        smoothedHandWorld = previous * 0.78 + rawWorld * 0.22
+                        smoothedHandWorld = previous * 0.84 + rawWorld * 0.16
                     } else {
                         smoothedHandWorld = rawWorld
                     }
@@ -425,21 +419,17 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         switch action {
         case .none:
             break
-        case .spawnMini(let world), .updateMini(let world):
-            guard let miniAnchor else { return }
-            miniRoot?.isEnabled = true
-            var position = world + SIMD3<Float>(0, 0.035, 0)
-            // Pull the starter tree slightly toward the lens, in front of the
-            // reconstructed palm surface. Otherwise ARKit occlusion can hide it
-            // behind the hand mesh and make it blink.
-            if let column = latestFrame?.camera.transform.columns.2 {
-                position += SIMD3<Float>(column.x, column.y, column.z) * 0.08
-            }
-            miniAnchor.position = position
+        case .spawnMini(let world):
+            setSceneOcclusion(false)
+            positionMiniTree(at: world)
+        case .updateMini(let world):
+            positionMiniTree(at: world)
         case .cancelMini:
             miniRoot?.isEnabled = false
+            setSceneOcclusion(true)
         case .placeTree(let point):
             miniRoot?.isEnabled = false
+            setSceneOcclusion(true)
             placeTree(at: point)
         case .beginGrow:
             if treeRoot == nil, let point = state.placedPoint { placeTree(at: point) }
@@ -451,6 +441,29 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         case .resetTree:
             feedback.stop()
             removePlacedTree()
+        }
+    }
+
+    private func positionMiniTree(at world: SIMD3<Float>) {
+        guard let miniAnchor else { return }
+        miniRoot?.isEnabled = true
+        var position = world + SIMD3<Float>(0, 0.035, 0)
+        // Pull the starter tree slightly toward the lens, in front of the
+        // reconstructed palm surface.
+        if let column = latestFrame?.camera.transform.columns.2 {
+            position += SIMD3<Float>(column.x, column.y, column.z) * 0.10
+        }
+        miniAnchor.position = position
+    }
+
+    /// Scene reconstruction occlusion is valuable for a placed tree, but while
+    /// the tiny starter tree is riding the palm its own hand mesh can poke
+    /// through it and make it blink. Disable occlusion only during HOLD.
+    private func setSceneOcclusion(_ enabled: Bool) {
+        if enabled {
+            arView.environment.sceneUnderstanding.options.insert(.occlusion)
+        } else {
+            arView.environment.sceneUnderstanding.options.remove(.occlusion)
         }
     }
 
