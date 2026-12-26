@@ -43,6 +43,7 @@
 		F98D4E68CDA171897AC9DB72 /* ScanSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34F916D99907FC509C63F7C6 /* ScanSupport.swift */; };
 		F6C058F2AC5CC04EDA14C869 /* ChristmasARController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4878F3618ED10FD7C0FBF7A /* ChristmasARController.swift */; };
 		23996926C066A57123D3C9AF /* ChristmasARStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89714379A81864C512910CD9 /* ChristmasARStateMachine.swift */; };
+		19C9E42232814C7C48E58889 /* ChristmasFeedbackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB1C86972D877CF75CA84B6 /* ChristmasFeedbackController.swift */; };
 		67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */; };
 		5515F5F9D1A4D53AC98D26D6 /* ChristmasARContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BBC9F46C03AA19A3AA95F1A /* ChristmasARContainerView.swift */; };
 		AFFE769B135F3A92C8132782 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD888FA5792A0BCA2D190CB /* Components.swift */; };
@@ -120,6 +121,7 @@
 		34F916D99907FC509C63F7C6 /* ScanSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanSupport.swift; sourceTree = "<group>"; };
 		A4878F3618ED10FD7C0FBF7A /* ChristmasARController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARController.swift; sourceTree = "<group>"; };
 		89714379A81864C512910CD9 /* ChristmasARStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARStateMachine.swift; sourceTree = "<group>"; };
+		0BB1C86972D877CF75CA84B6 /* ChristmasFeedbackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasFeedbackController.swift; sourceTree = "<group>"; };
 		0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraHomeView.swift; sourceTree = "<group>"; };
 		3BBC9F46C03AA19A3AA95F1A /* ChristmasARContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARContainerView.swift; sourceTree = "<group>"; };
 		4DD888FA5792A0BCA2D190CB /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
@@ -181,7 +183,7 @@
 		A1C86A29E589D48EC70B6A32 /* Models */ = {isa = PBXGroup; children = (46DCF3C6D87579B9F65EA69A, 01448C448F5D7ADACAECA0F0, E16FA41EBCCF6EBC23EB9266, 5624B6DA77EC129F0E593E8B, A1CA52A5B56AD8910C5BE6FB,); path = Models; sourceTree = "<group>"; };
 		387E614B1BE25DBF97F1DA82 /* ModelLibrary */ = {isa = PBXGroup; children = (5EBD83B880C57DFD3F1A712C, 4D1F629511D0A9002FF3CFE2, 8714350629FD55E4A572507C, 5F0875B735F1D61B36B3A3E9,); path = ModelLibrary; sourceTree = "<group>"; };
 		0AFEB94E4079AED0D7209B8A /* ObjectCapture */ = {isa = PBXGroup; children = (440955ABFDE5A3BE0F3F8B94, 36D7C1F05DD8F48234B5D79C, 34F916D99907FC509C63F7C6,); path = ObjectCapture; sourceTree = "<group>"; };
-		08E02B2E263324171A315427 /* ChristmasAR */ = {isa = PBXGroup; children = (A4878F3618ED10FD7C0FBF7A, 89714379A81864C512910CD9,); path = ChristmasAR; sourceTree = "<group>"; };
+		08E02B2E263324171A315427 /* ChristmasAR */ = {isa = PBXGroup; children = (A4878F3618ED10FD7C0FBF7A, 89714379A81864C512910CD9, 0BB1C86972D877CF75CA84B6,); path = ChristmasAR; sourceTree = "<group>"; };
 		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 5C3A98B545E83DA4BFEEBFB9, 48CC288A78E2C99AB7E77475, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
 		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, 6BE7F1C2AF7D0151AE8B4529, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, ); path = Tests; sourceTree = "<group>"; };
@@ -324,6 +326,7 @@
 				F98D4E68CDA171897AC9DB72 /* ScanSupport.swift in Sources */,
 				F6C058F2AC5CC04EDA14C869 /* ChristmasARController.swift in Sources */,
 				23996926C066A57123D3C9AF /* ChristmasARStateMachine.swift in Sources */,
+				19C9E42232814C7C48E58889 /* ChristmasFeedbackController.swift in Sources */,
 				67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */,
 				5515F5F9D1A4D53AC98D26D6 /* ChristmasARContainerView.swift in Sources */,
 				AFFE769B135F3A92C8132782 /* Components.swift in Sources */,

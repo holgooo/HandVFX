@@ -35,6 +35,9 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private var placedAnchorEntity: AnchorEntity?
     private var treeRoot: Entity?
     private var starEntity: Entity?
+    private var groundGlow: ModelEntity?
+    private var growthParticles: [GrowthParticle] = []
+    private var frameDelta: Float = 0
 
     private var latestFrame: ARFrame?
     private var latestHand: HandInfo?
@@ -46,6 +49,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
     private var fpsEMA: Double = 0
     private var lastThermalCheck: TimeInterval = 0
     private var lastPerformancePublish: TimeInterval = 0
+    private let feedback = ChristmasFeedbackController()
 
     private struct HandInfo {
         var viewPoint: CGPoint
@@ -53,6 +57,15 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         var openness: Float
         var confidence: Float
         var timestamp: TimeInterval
+    }
+
+    private struct GrowthParticle {
+        let entity: ModelEntity
+        var age: Float
+        var life: Float
+        var angle: Float
+        var radius: Float
+        var speed: Float
     }
 
     init(modelURL: URL, modelName: String) {
@@ -93,6 +106,7 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
 
     func stop() {
         arView.session.pause()
+        feedback.stop()
     }
 
     // MARK: - Model loading
@@ -151,10 +165,13 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         let now = frame.timestamp
         if let previous = lastProcessedTimestamp {
             let delta = now - previous
+            frameDelta = delta > 0 ? Float(delta) : 0
             if delta > 0.001, delta < 0.5 {
                 let instant = 1.0 / delta
                 fpsEMA = fpsEMA == 0 ? instant : fpsEMA * 0.9 + instant * 0.1
             }
+        } else {
+            frameDelta = 0
         }
         if now - lastThermalCheck >= 1.0 {
             lastThermalCheck = now
@@ -335,9 +352,12 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         case .beginGrow:
             if treeRoot == nil, let point = state.placedPoint { placeTree(at: point) }
             updateTreeTransform()
+            feedback.startGrowth()
+            resetGrowthEffects()
         case .finishGrow:
             updateTreeTransform()
         case .resetTree:
+            feedback.stop()
             removePlacedTree()
         }
     }
@@ -359,6 +379,15 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         star.position = SIMD3<Float>(0, 1.06, 0)
         star.isEnabled = false
         root.addChild(star)
+        let glow = ModelEntity(
+            mesh: MeshResource.generateSphere(radius: 1),
+            materials: [UnlitMaterial(color: UIColor(red: 0.24, green: 0.92, blue: 0.44, alpha: 1.0))]
+        )
+        glow.scale = SIMD3<Float>(0.04, 0.004, 0.04)
+        glow.position = SIMD3<Float>(0, 0.006, 0)
+        anchorEntity.addChild(glow)
+        groundGlow = glow
+        setupGrowthParticles(on: anchorEntity)
         anchorEntity.addChild(root)
         arView.scene.addAnchor(anchorEntity)
         placedAnchor = anchor
@@ -375,6 +404,8 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         placedAnchor = nil
         treeRoot = nil
         starEntity = nil
+        groundGlow = nil
+        growthParticles.removeAll()
     }
 
     private func updateTreeTransform() {
@@ -386,12 +417,76 @@ final class ChristmasARController: NSObject, ObservableObject, ARSessionDelegate
         treeRoot.scale = SIMD3<Float>(repeating: max(0.02, height))
         starEntity?.isEnabled = state.growProgress > 0.82
         growDisplayProgress = eased
+        updateGrowthEffects()
     }
 
     private func makeStarEntity() -> ModelEntity {
         let mesh = MeshResource.generateSphere(radius: 0.045)
         let material = UnlitMaterial(color: UIColor(red: 1.0, green: 0.86, blue: 0.35, alpha: 1.0))
         return ModelEntity(mesh: mesh, materials: [material])
+    }
+
+    private func setupGrowthParticles(on anchor: AnchorEntity) {
+        growthParticles.removeAll()
+        let mesh = MeshResource.generateSphere(radius: 0.020)
+        for index in 0..<28 {
+            let material = UnlitMaterial(color: index % 3 == 0
+                ? UIColor(red: 1.0, green: 0.86, blue: 0.36, alpha: 1.0)
+                : UIColor(red: 0.38, green: 1.0, blue: 0.55, alpha: 1.0))
+            let entity = ModelEntity(mesh: mesh, materials: [material])
+            entity.isEnabled = false
+            anchor.addChild(entity)
+            let f = Float(index)
+            growthParticles.append(GrowthParticle(
+                entity: entity, age: -1,
+                life: 0.65 + 0.45 * (0.5 + 0.5 * sin(f * 1.31)),
+                angle: f * 2.399963,
+                radius: 0.22 + 0.34 * (0.5 + 0.5 * sin(f * 2.07)),
+                speed: 0.65 + 0.65 * (0.5 + 0.5 * sin(f * 0.91))
+            ))
+        }
+    }
+
+    private func resetGrowthEffects() {
+        groundGlow?.isEnabled = true
+        for index in growthParticles.indices {
+            growthParticles[index].age = -Float(index) * 0.045
+            growthParticles[index].entity.isEnabled = false
+            growthParticles[index].entity.scale = SIMD3<Float>(repeating: 1)
+        }
+    }
+
+    private func updateGrowthEffects() {
+        guard state.phase == .grow else {
+            groundGlow?.isEnabled = false
+            for particle in growthParticles { particle.entity.isEnabled = false }
+            return
+        }
+        let progress = Float(state.growProgress)
+        if let groundGlow {
+            groundGlow.isEnabled = progress < 0.72
+            let spread = Float(0.06 + 0.58 * min(1, progress / 0.62))
+            groundGlow.scale = SIMD3<Float>(spread, 0.004, spread)
+        }
+        for index in growthParticles.indices {
+            growthParticles[index].age += frameDelta
+            let particle = growthParticles[index]
+            let age = particle.age
+            guard age >= 0, age <= particle.life else {
+                particle.entity.isEnabled = false
+                continue
+            }
+            let t = age / particle.life
+            let radius = particle.radius * (1 - 0.55 * t)
+            particle.entity.position = SIMD3<Float>(
+                cos(particle.angle) * radius,
+                0.035 + age * particle.speed * (0.75 + 0.6 * progress),
+                sin(particle.angle) * radius
+            )
+            let size = max(0.35, 1 - 0.45 * t)
+            particle.entity.scale = SIMD3<Float>(repeating: size)
+            particle.entity.isEnabled = true
+        }
     }
 
     private static func easeOutBack(_ t: Double) -> Double {
