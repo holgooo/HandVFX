@@ -114,7 +114,7 @@ final class SplatRenderCore {
         var uniforms = SplatUniforms(
             view: view,
             viewportFocal: SIMD4<Float>(Float(width), Float(height), focal, time),
-            params: SIMD4<Float>(weightGain, 1, 0, 0)
+            params: SIMD4<Float>(weightGain, 0, 0, 0)
         )
 
         let splatPass = MTLRenderPassDescriptor()
@@ -172,7 +172,9 @@ final class SplatRenderCore {
         projection: simd_float4x4,
         sourceColor: MTLTexture,
         targetColor: MTLTexture,
-        renderScale: CGFloat
+        renderScale: CGFloat,
+        effectAge: Float = 0,
+        effectActive: Bool = false
     ) throws {
         let fullWidth = targetColor.width
         let fullHeight = targetColor.height
@@ -194,7 +196,7 @@ final class SplatRenderCore {
         var uniforms = SplatUniforms(
             view: view,
             viewportFocal: SIMD4<Float>(Float(internalWidth), Float(internalHeight), focal, time),
-            params: SIMD4<Float>(1, 1, 0, 0)
+            params: SIMD4<Float>(1, max(0, effectAge), effectActive ? 1 : 0, 0)
         )
 
         let splatPass = MTLRenderPassDescriptor()

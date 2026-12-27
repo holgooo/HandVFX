@@ -86,6 +86,24 @@ struct SplatARLabView: View {
             .pickerStyle(.segmented)
 
             HStack(spacing: 8) {
+                Picker("高斯效果", selection: $controller.effectMode) {
+                    ForEach(SplatAREffectMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if controller.effectMode == .burst {
+                    Button("重新释放") { controller.retriggerBurst() }
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Color.purple.opacity(0.55), in: Capsule())
+                        .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
                 Text("渲染分辨率")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.72))
@@ -120,7 +138,7 @@ struct SplatARLabView: View {
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.82))
 
-            Text("联合探针：ARWorldTracking + 水平平面 + ARView 相机 + Vision 手部(30Hz) + 高斯叠加。重配置开启 meshWithClassification / occlusion / sceneDepth / personSegmentationWithDepth，可关闭与 build 32 对比。未加 MLP/各向异性资产/现有特效。")
+            Text("联合探针：ARWorldTracking + 水平平面 + ARView 相机 + Vision 手部(30Hz) + 高斯叠加。重配置开启 meshWithClassification / occlusion / sceneDepth / personSegmentationWithDepth，可关闭与 build 32 对比。余烬模式为动态高斯原型（建议 20k–40k），非虚式·茈手势管线；未加 MLP/各向异性资产/现有特效。")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .fixedSize(horizontal: false, vertical: true)

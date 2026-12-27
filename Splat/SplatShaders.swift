@@ -46,11 +46,34 @@ enum SplatShaderSource {
         out.color = g.color;
         out.opacity = 0.0;
         out.depth = 1.0;
-        out.sigmaMeters = g.scale.x;
+        float3 position = g.positionOpacity.xyz;
+        float opacity = g.positionOpacity.w;
+        float sigma = g.scale.x;
+        // Dynamic effect mode: camera-space burst with drag, lift, gravity,
+        // swirl and lifetime fade. Static probe passes params.z = 0.
+        if (u.params.z > 0.5) {
+            float life = max(0.05, g.rotation.w);
+            float age = max(0.0, u.params.y);
+            float k = clamp(age / life, 0.0, 1.0);
+            float drag = 2.4;
+            float travel = (1.0 - exp(-drag * age)) / drag;
+            position += g.rotation.xyz * travel;
+            position.y -= 0.18 * age * age;
+            float swirl = age * 0.6;
+            float cs = cos(swirl);
+            float sn = sin(swirl);
+            position.xz = float2(position.x * cs - position.z * sn,
+                                 position.x * sn + position.z * cs);
+            sigma *= 0.85 + 0.55 * k;
+            float fade = 1.0 - k;
+            opacity *= fade * fade;
+            if (age >= life) { opacity = 0.0; }
+        }
+        out.sigmaMeters = sigma;
         out.local = float2(0.0);
         out.position = float4(2.0, 2.0, 2.0, 1.0);
 
-        float4 viewPosition = u.view * float4(g.positionOpacity.xyz, 1.0);
+        float4 viewPosition = u.view * float4(position, 1.0);
         float depth = -viewPosition.z;
         if (depth <= 0.05) { return out; }
 
@@ -60,7 +83,7 @@ enum SplatShaderSource {
             viewport.x * 0.5 + viewPosition.x * focal / depth,
             viewport.y * 0.5 - viewPosition.y * focal / depth
         );
-        float sigmaPixels = max(0.6, g.scale.x * focal / depth);
+        float sigmaPixels = max(0.25, sigma * focal / depth);
         float radiusPixels = sigmaPixels * 3.0;
 
         const float2 corners[6] = {
@@ -73,7 +96,7 @@ enum SplatShaderSource {
                             1.0 - pixel.y / viewport.y * 2.0);
         out.position = float4(ndc, 0.5, 1.0);
         out.local = corner;
-        out.opacity = clamp(g.positionOpacity.w, 0.0, 1.0);
+        out.opacity = clamp(opacity, 0.0, 1.0);
         out.depth = depth;
         return out;
     }

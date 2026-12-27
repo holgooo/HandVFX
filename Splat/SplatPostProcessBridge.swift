@@ -17,6 +17,8 @@ final class SplatPostProcessBridge: @unchecked Sendable {
     private var viewMatrix = matrix_identity_float4x4
     private var projectionMatrix = matrix_identity_float4x4
     private var time: Float = 0
+    private var effectAge: Float = 0
+    private var effectActive = false
 
     private var completedFrames = 0
     private var fpsWindowStart: CFTimeInterval = 0
@@ -48,11 +50,16 @@ final class SplatPostProcessBridge: @unchecked Sendable {
         lock.unlock()
     }
 
-    func updateFrame(view: simd_float4x4, projection: simd_float4x4, time: Float) {
+    func updateFrame(
+        view: simd_float4x4, projection: simd_float4x4, time: Float,
+        effectAge: Float = 0, effectActive: Bool = false
+    ) {
         lock.lock()
         viewMatrix = view
         projectionMatrix = projection
         self.time = time
+        self.effectAge = effectAge
+        self.effectActive = effectActive
         lock.unlock()
     }
 
@@ -71,6 +78,8 @@ final class SplatPostProcessBridge: @unchecked Sendable {
         let projection = projectionMatrix
         let frameTime = time
         let scale = renderScale
+        let burstAge = effectAge
+        let burstActive = effectActive
         lock.unlock()
         guard let core, let buffer, count > 0 else { return }
 
@@ -90,7 +99,9 @@ final class SplatPostProcessBridge: @unchecked Sendable {
                 view: view, projection: projection,
                 sourceColor: context.sourceColorTexture,
                 targetColor: outputTexture,
-                renderScale: scale
+                renderScale: scale,
+                effectAge: burstAge,
+                effectActive: burstActive
             )
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

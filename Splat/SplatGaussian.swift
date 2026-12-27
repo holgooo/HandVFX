@@ -70,11 +70,63 @@ enum SplatSample {
     }
 
     /// SplitMix64-derived deterministic noise in [0, 1).
-    private static func random(_ index: Int, _ salt: UInt64) -> Float {
+    static func random(_ index: Int, _ salt: UInt64) -> Float {
         var z = UInt64(truncatingIfNeeded: index) &+ salt &* 0x9E3779B97F4A7C15 &+ 0x9E3779B97F4A7C15
         z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
         z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
         z ^= z >> 31
         return Float(z >> 40) / Float(1 << 24)
+    }
+}
+
+/// Dynamic Gaussian cloud used as the first real effect layer prototype:
+/// purple-blue plasma smoke + a few warm ember sparks that expand from the
+/// centre. `rotation.w` stores lifetime seconds; xyz stores camera-space
+/// velocity in m/s for the vertex shader animation.
+enum SplatBurstSample {
+    static func generate(count: Int) -> [SplatGPU] {
+        let n = max(1, count)
+        var result: [SplatGPU] = []
+        result.reserveCapacity(n)
+        let violet = SIMD3<Float>(0.62, 0.22, 1.0)
+        let blue = SIMD3<Float>(0.20, 0.45, 1.0)
+        let ember = SIMD3<Float>(1.0, 0.42, 0.16)
+        let hot = SIMD3<Float>(1.0, 0.90, 0.64)
+        for i in 0..<n {
+            let f = Float(i)
+            let z = 2.0 * SplatSample.random(i, 101) - 1.0
+            let radial = sqrt(max(0, 1.0 - z * z))
+            let theta = 2.0 * Float.pi * SplatSample.random(i, 102)
+            let direction = SIMD3<Float>(radial * cos(theta), z, radial * sin(theta))
+            let startRadius = 0.025 + 0.15 * pow(SplatSample.random(i, 103), 1.5)
+            let start = direction * startRadius
+            let speed = 0.55 + 1.8 * pow(SplatSample.random(i, 104), 1.3)
+            let tangent = SIMD3<Float>(-direction.z, 0.22, direction.x)
+            let swirl = 0.12 + 0.40 * SplatSample.random(i, 105)
+            let rise = 0.22 + 0.48 * SplatSample.random(i, 106)
+            let velocity = direction * speed + tangent * swirl + SIMD3<Float>(0, rise, 0)
+            let life = 0.78 + 1.05 * SplatSample.random(i, 107)
+            let isEmber = SplatSample.random(i, 108) < 0.12
+            var color: SIMD3<Float>
+            if isEmber {
+                color = SplatSample.random(i, 109) < 0.28 ? hot : ember
+            } else {
+                color = blue + (violet - blue) * SplatSample.random(i, 110)
+                color *= 0.78 + 0.22 * SplatSample.random(i, 111)
+            }
+            let sigma: Float = isEmber
+                ? 0.0035 + 0.005 * SplatSample.random(i, 112)
+                : 0.008 + 0.015 * pow(SplatSample.random(i, 113), 1.4)
+            let opacity: Float = isEmber
+                ? 0.70 + 0.25 * SplatSample.random(i, 114)
+                : 0.26 + 0.26 * SplatSample.random(i, 115)
+            result.append(SplatGPU(
+                positionOpacity: SIMD4<Float>(start.x, start.y, start.z, opacity),
+                color: SIMD4<Float>(color.x, color.y, color.z, 1),
+                scale: SIMD4<Float>(sigma, sigma, sigma, 0),
+                rotation: SIMD4<Float>(velocity.x, velocity.y, velocity.z, life)
+            ))
+        }
+        return result
     }
 }

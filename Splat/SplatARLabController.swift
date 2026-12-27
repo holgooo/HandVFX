@@ -7,6 +7,19 @@ import simd
 @preconcurrency import RealityKit
 @preconcurrency import Vision
 
+enum SplatAREffectMode: String, CaseIterable, Identifiable {
+    case orb
+    case burst
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .orb: return "静态高斯球"
+        case .burst: return "虚式·茈余烬"
+        }
+    }
+}
+
 /// Combined budget probe: ARWorldTracking + horizontal plane detection + ARView
 /// camera + Vision hand pose every ~33ms + splats composited in ARView's own
 /// post-process command buffer. No scene reconstruction/occlusion, MLP or
@@ -33,6 +46,13 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
             if oldValue != heavyAREnabled, didStart { restartARSession() }
         }
     }
+    @Published var effectMode: SplatAREffectMode = .orb {
+        didSet {
+            if oldValue != effectMode {
+                rebuildGaussians()
+            }
+        }
+    }
     @Published private(set) var fps: Double = 0
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
@@ -52,6 +72,7 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
     private var lastStatsPublish: CFTimeInterval = 0
     private var lastHandRequest: TimeInterval = 0
     private var lastHandTimestamp: TimeInterval = 0
+    private var burstStartTime: CFTimeInterval = 0
     private var handBusy = false
     private let handQueue = DispatchQueue(label: "com.handvfx.splatAR.hand", qos: .userInitiated)
 
@@ -127,7 +148,9 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
 
     private func rebuildGaussians() {
         guard let device else { return }
-        let data = SplatSample.generate(count: selectedCount)
+        let data = effectMode == .burst
+            ? SplatBurstSample.generate(count: selectedCount)
+            : SplatSample.generate(count: selectedCount)
         gaussianBuffer = data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return nil }
             return device.makeBuffer(
@@ -137,9 +160,19 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
         }
         gaussianCount = data.count
         bridge.setGaussians(gaussianBuffer, count: gaussianCount)
+        if effectMode == .burst { burstStartTime = CACurrentMediaTime() }
         fps = 0
         gpuMilliseconds = 0
         cpuMilliseconds = 0
+    }
+
+    func retriggerBurst() {
+        guard effectMode == .burst else {
+            effectMode = .burst
+            return
+        }
+        burstStartTime = CACurrentMediaTime()
+        bridge.resetStats()
     }
 
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
@@ -159,7 +192,12 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
         let projection = frame.camera.projectionMatrix(
             for: .portrait, viewportSize: bounds, zNear: 0.01, zFar: 100
         )
-        bridge.updateFrame(view: overlayView, projection: projection, time: Float(now))
+        let burstActive = effectMode == .burst
+        let burstAge = burstActive ? Float(max(0, CACurrentMediaTime() - burstStartTime)) : 0
+        bridge.updateFrame(
+            view: overlayView, projection: projection, time: Float(now),
+            effectAge: burstAge, effectActive: burstActive
+        )
 
         if now - lastStatsPublish >= 0.5 {
             lastStatsPublish = now

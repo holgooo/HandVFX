@@ -31,6 +31,20 @@ final class SplatRenderTests: XCTestCase {
         XCTAssertNotNil(library.makeFunction(name: "splat_overlay_composite_fragment"))
     }
 
+    func testBurstSampleProducesDynamicGaussians() {
+        for count in [20_000, 40_000] {
+            let gaussians = SplatBurstSample.generate(count: count)
+            XCTAssertEqual(gaussians.count, count)
+            for sample in gaussians.prefix(200) {
+                XCTAssertTrue(sample.positionOpacity.x.isFinite)
+                XCTAssertTrue(sample.rotation.x.isFinite)
+                XCTAssertGreaterThan(sample.rotation.w, 0.5)
+                XCTAssertLessThan(sample.rotation.w, 2.0)
+                XCTAssertGreaterThan(sample.scale.x, 0)
+            }
+        }
+    }
+
     func testOrderIndependentAccumulationRendersVisiblePixels() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("No Metal device on this runner")
