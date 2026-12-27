@@ -41,7 +41,9 @@
 		F6C058F2AC5CC04EDA14C869 /* ChristmasARController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4878F3618ED10FD7C0FBF7A /* ChristmasARController.swift */; };
 		23996926C066A57123D3C9AF /* ChristmasARStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89714379A81864C512910CD9 /* ChristmasARStateMachine.swift */; };
 		19C9E42232814C7C48E58889 /* ChristmasFeedbackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB1C86972D877CF75CA84B6 /* ChristmasFeedbackController.swift */; };
+		542A4E3BA2C1907B907148CF /* SplatARLabController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BF756851E31D7B3450E06F /* SplatARLabController.swift */; };
 		86B4AAB69E866179334262A1 /* SplatGaussian.swift in Sources */ = {isa = PBXBuildFile; fileRef = C304BC3F570A9F6A2BEED221 /* SplatGaussian.swift */; };
+		06F817A43BD1033AF304538B /* SplatPostProcessBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A040E22EE3BCFDA5F07084A6 /* SplatPostProcessBridge.swift */; };
 		5C196AF7253F790B44C4C4A0 /* SplatRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C743E2E806902156644C84 /* SplatRenderer.swift */; };
 		AEC6CB556727F4124F4B30ED /* SplatShaders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67BCAF4B831DBC3F45CAF68 /* SplatShaders.swift */; };
 		67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */; };
@@ -54,6 +56,7 @@
 		7F399F28A27C6205A6B22349 /* ModelLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F279D7B5CC384B35AC9F227D /* ModelLibraryView.swift */; };
 		C66D2AE2E42FA0FE7015A915 /* OnboardingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBF6424FFDAFD817CE215B92 /* OnboardingViews.swift */; };
 		BA067C9D159E3184DEFE9EEE /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48CC288A78E2C99AB7E77475 /* SettingsView.swift */; };
+		1BB23576B4714448C19EF264 /* SplatARLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50ED1D15375041712FE2684A /* SplatARLabView.swift */; };
 		E25858265C976E35E853FB8D /* SplatLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FF35A4E009157104D3634B3 /* SplatLabView.swift */; };
 		ACD5215D0B9569FFE8580C89 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5364F3F4FB7A9CF361E30C21 /* Theme.swift */; };
 		75F366C9A1A8ED1E1F5F20DD /* HollowPurpleShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 2D9835B7C1568D45224E7849 /* HollowPurpleShaders.metal */; };
@@ -120,7 +123,9 @@
 		A4878F3618ED10FD7C0FBF7A /* ChristmasARController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARController.swift; sourceTree = "<group>"; };
 		89714379A81864C512910CD9 /* ChristmasARStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARStateMachine.swift; sourceTree = "<group>"; };
 		0BB1C86972D877CF75CA84B6 /* ChristmasFeedbackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasFeedbackController.swift; sourceTree = "<group>"; };
+		B8BF756851E31D7B3450E06F /* SplatARLabController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatARLabController.swift; sourceTree = "<group>"; };
 		C304BC3F570A9F6A2BEED221 /* SplatGaussian.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatGaussian.swift; sourceTree = "<group>"; };
+		A040E22EE3BCFDA5F07084A6 /* SplatPostProcessBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatPostProcessBridge.swift; sourceTree = "<group>"; };
 		E6C743E2E806902156644C84 /* SplatRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatRenderer.swift; sourceTree = "<group>"; };
 		E67BCAF4B831DBC3F45CAF68 /* SplatShaders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatShaders.swift; sourceTree = "<group>"; };
 		0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraHomeView.swift; sourceTree = "<group>"; };
@@ -133,6 +138,7 @@
 		F279D7B5CC384B35AC9F227D /* ModelLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibraryView.swift; sourceTree = "<group>"; };
 		CBF6424FFDAFD817CE215B92 /* OnboardingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViews.swift; sourceTree = "<group>"; };
 		48CC288A78E2C99AB7E77475 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		50ED1D15375041712FE2684A /* SplatARLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatARLabView.swift; sourceTree = "<group>"; };
 		5FF35A4E009157104D3634B3 /* SplatLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplatLabView.swift; sourceTree = "<group>"; };
 		5364F3F4FB7A9CF361E30C21 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		2D9835B7C1568D45224E7849 /* HollowPurpleShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = HollowPurpleShaders.metal; sourceTree = "<group>"; };
@@ -185,8 +191,8 @@
 		A1C86A29E589D48EC70B6A32 /* Models */ = {isa = PBXGroup; children = (46DCF3C6D87579B9F65EA69A, 01448C448F5D7ADACAECA0F0, E16FA41EBCCF6EBC23EB9266, 5624B6DA77EC129F0E593E8B, A1CA52A5B56AD8910C5BE6FB,); path = Models; sourceTree = "<group>"; };
 		387E614B1BE25DBF97F1DA82 /* ModelLibrary */ = {isa = PBXGroup; children = (5EBD83B880C57DFD3F1A712C, 4D1F629511D0A9002FF3CFE2, 8714350629FD55E4A572507C, 5F0875B735F1D61B36B3A3E9,); path = ModelLibrary; sourceTree = "<group>"; };
 		08E02B2E263324171A315427 /* ChristmasAR */ = {isa = PBXGroup; children = (A4878F3618ED10FD7C0FBF7A, 89714379A81864C512910CD9, 0BB1C86972D877CF75CA84B6,); path = ChristmasAR; sourceTree = "<group>"; };
-		284162AC06FBFB6458D13476 /* Splat */ = {isa = PBXGroup; children = (C304BC3F570A9F6A2BEED221, E6C743E2E806902156644C84, E67BCAF4B831DBC3F45CAF68,); path = Splat; sourceTree = "<group>"; };
-		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 5FF35A4E009157104D3634B3, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
+		284162AC06FBFB6458D13476 /* Splat */ = {isa = PBXGroup; children = (B8BF756851E31D7B3450E06F, C304BC3F570A9F6A2BEED221, A040E22EE3BCFDA5F07084A6, E6C743E2E806902156644C84, E67BCAF4B831DBC3F45CAF68,); path = Splat; sourceTree = "<group>"; };
+		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 50ED1D15375041712FE2684A, 5FF35A4E009157104D3634B3, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
 		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, 6BE7F1C2AF7D0151AE8B4529, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, F5516C80BD38EB323E82E5F9, ); path = Tests; sourceTree = "<group>"; };
 		2F3A6B1E78F896718625FF06 /* Products */ = {isa = PBXGroup; children = (84337AD8D27FCD69AF2C4FC2 /* HandVFX.app */, DFDED23FA58339F9273F6C84 /* HandVFXTests.xctest */); name = Products; sourceTree = "<group>"; };
@@ -326,7 +332,9 @@
 				F6C058F2AC5CC04EDA14C869 /* ChristmasARController.swift in Sources */,
 				23996926C066A57123D3C9AF /* ChristmasARStateMachine.swift in Sources */,
 				19C9E42232814C7C48E58889 /* ChristmasFeedbackController.swift in Sources */,
+				542A4E3BA2C1907B907148CF /* SplatARLabController.swift in Sources */,
 				86B4AAB69E866179334262A1 /* SplatGaussian.swift in Sources */,
+				06F817A43BD1033AF304538B /* SplatPostProcessBridge.swift in Sources */,
 				5C196AF7253F790B44C4C4A0 /* SplatRenderer.swift in Sources */,
 				AEC6CB556727F4124F4B30ED /* SplatShaders.swift in Sources */,
 				67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */,
@@ -339,6 +347,7 @@
 				7F399F28A27C6205A6B22349 /* ModelLibraryView.swift in Sources */,
 				C66D2AE2E42FA0FE7015A915 /* OnboardingViews.swift in Sources */,
 				BA067C9D159E3184DEFE9EEE /* SettingsView.swift in Sources */,
+				1BB23576B4714448C19EF264 /* SplatARLabView.swift in Sources */,
 				E25858265C976E35E853FB8D /* SplatLabView.swift in Sources */,
 				ACD5215D0B9569FFE8580C89 /* Theme.swift in Sources */,
 				75F366C9A1A8ED1E1F5F20DD /* HollowPurpleShaders.metal in Sources */,

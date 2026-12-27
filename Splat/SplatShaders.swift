@@ -136,5 +136,24 @@ enum SplatShaderSource {
         float3 color = normalisedColor * coverage + background * T;
         return half4(half3(saturate(color)), 1.0h);
     }
+
+    // AR overlay variant: leave the captured AR camera scene in the
+    // transmittance gaps instead of drawing a synthetic dark background.
+    fragment half4 splat_overlay_composite_fragment(
+        FullscreenOut in [[stage_in]],
+        texture2d<float> accum [[texture(0)]],
+        texture2d<float> trans [[texture(1)]],
+        texture2d<float> source [[texture(2)]],
+        constant SplatUniforms& u [[buffer(1)]]
+    ) {
+        float2 uv = clamp(in.uv, float2(0.0), float2(1.0));
+        float4 a = accum.sample(splatLinear, uv);
+        float T = clamp(trans.sample(splatLinear, uv).a, 0.0, 1.0);
+        float3 normalisedColor = a.rgb / max(a.a, 0.00001);
+        float coverage = 1.0 - T;
+        float3 sourceColor = source.sample(splatLinear, uv).rgb;
+        float3 color = normalisedColor * coverage + sourceColor * T;
+        return half4(half3(saturate(color)), 1.0h);
+    }
     """
 }

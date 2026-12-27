@@ -33,6 +33,7 @@ final class SplatRenderCore {
     let queue: MTLCommandQueue
     private let splatPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
+    private let overlayPipeline: MTLRenderPipelineState
     private var accumTexture: MTLTexture?
     private var transTexture: MTLTexture?
     private var textureSize = (width: 0, height: 0)
@@ -79,6 +80,12 @@ final class SplatRenderCore {
         compositeDescriptor.fragmentFunction = try function("splat_composite_fragment")
         compositeDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         compositePipeline = try device.makeRenderPipelineState(descriptor: compositeDescriptor)
+
+        let overlayDescriptor = MTLRenderPipelineDescriptor()
+        overlayDescriptor.vertexFunction = try function("splat_fullscreen_vertex")
+        overlayDescriptor.fragmentFunction = try function("splat_overlay_composite_fragment")
+        overlayDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        overlayPipeline = try device.makeRenderPipelineState(descriptor: overlayDescriptor)
     }
 
     func encode(
@@ -151,6 +158,76 @@ final class SplatRenderCore {
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .private
         return device.makeTexture(descriptor: descriptor)
+    }
+
+    /// AR overlay path used inside `ARView.renderCallbacks.postProcess`.
+    /// Splat accumulation happens at `internalWidth × internalHeight`; the
+    /// overlay pass samples those targets and the AR camera colour at full
+    /// output resolution.
+    func encodeOverlay(
+        commandBuffer: MTLCommandBuffer,
+        gaussians: MTLBuffer,
+        count: Int,
+        time: Float,
+        view: simd_float4x4,
+        projection: simd_float4x4,
+        sourceColor: MTLTexture,
+        targetColor: MTLTexture,
+        renderScale: CGFloat
+    ) throws {
+        let fullWidth = targetColor.width
+        let fullHeight = targetColor.height
+        guard fullWidth > 0, fullHeight > 0 else { return }
+        let scale = max(0.1, min(1.0, renderScale))
+        let internalWidth = max(2, Int((Double(fullWidth) * scale).rounded()))
+        let internalHeight = max(2, Int((Double(fullHeight) * scale).rounded()))
+        if textureSize.width != internalWidth || textureSize.height != internalHeight || accumTexture == nil {
+            guard let accum = makeTarget(width: internalWidth, height: internalHeight),
+                  let trans = makeTarget(width: internalWidth, height: internalHeight) else {
+                throw SplatRenderError.texture
+            }
+            accumTexture = accum
+            transTexture = trans
+            textureSize = (internalWidth, internalHeight)
+        }
+        guard let accumTexture, let transTexture else { throw SplatRenderError.texture }
+        let focal = projection.columns.0.x * Float(internalWidth) * 0.5
+        var uniforms = SplatUniforms(
+            view: view,
+            viewportFocal: SIMD4<Float>(Float(internalWidth), Float(internalHeight), focal, time),
+            params: SIMD4<Float>(1, 1, 0, 0)
+        )
+
+        let splatPass = MTLRenderPassDescriptor()
+        splatPass.colorAttachments[0].texture = accumTexture
+        splatPass.colorAttachments[0].loadAction = .clear
+        splatPass.colorAttachments[0].storeAction = .store
+        splatPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        splatPass.colorAttachments[1].texture = transTexture
+        splatPass.colorAttachments[1].loadAction = .clear
+        splatPass.colorAttachments[1].storeAction = .store
+        splatPass.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        guard let splatEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: splatPass) else { return }
+        splatEncoder.setRenderPipelineState(splatPipeline)
+        splatEncoder.setVertexBuffer(gaussians, offset: 0, index: 0)
+        splatEncoder.setVertexBytes(&uniforms, length: MemoryLayout<SplatUniforms>.stride, index: 1)
+        splatEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<SplatUniforms>.stride, index: 1)
+        splatEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+        splatEncoder.endEncoding()
+
+        let overlayPass = MTLRenderPassDescriptor()
+        overlayPass.colorAttachments[0].texture = targetColor
+        overlayPass.colorAttachments[0].loadAction = .clear
+        overlayPass.colorAttachments[0].storeAction = .store
+        overlayPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        guard let overlayEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: overlayPass) else { return }
+        overlayEncoder.setRenderPipelineState(overlayPipeline)
+        overlayEncoder.setFragmentTexture(accumTexture, index: 0)
+        overlayEncoder.setFragmentTexture(transTexture, index: 1)
+        overlayEncoder.setFragmentTexture(sourceColor, index: 2)
+        overlayEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<SplatUniforms>.stride, index: 1)
+        overlayEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        overlayEncoder.endEncoding()
     }
 }
 

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var showDiagnostics = false
     @State private var showModelLibrary = false
     @State private var showSplatLab = false
+    @State private var showSplatARLab = false
 
     var body: some View {
         ZStack {
@@ -52,6 +53,11 @@ struct SettingsView: View {
             model.resumeCameraAfterExclusiveFeature()
         }) {
             SplatLabView()
+        }
+        .fullScreenCover(isPresented: $showSplatARLab, onDismiss: {
+            model.resumeCameraAfterExclusiveFeature()
+        }) {
+            SplatARLabView()
         }
     }
 
@@ -259,6 +265,21 @@ struct SettingsView: View {
             }
             .buttonStyle(VFXCapsuleButtonStyle(filled: false))
             .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
+            Button {
+                if model.suspendCameraForExclusiveFeature() {
+                    showSplatARLab = true
+                }
+            } label: {
+                Label("打开 ARKit + Vision 联合探针", systemImage: "arkit")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
+            Text("联合探针会让 ARKit 相机、水平平面、Vision 手部与高斯后处理同时运行，HUD 的整帧 GPU 时间包含 ARView 相机与高斯层。")
+                .font(.system(size: 11))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
