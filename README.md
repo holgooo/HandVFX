@@ -61,6 +61,8 @@
 
 > 2026-12-27 **build 33（联合探针重配置：网格重建 + 遮挡 + 深度 + 人物分割）**：`SplatARLabController` 新增 `heavyAREnabled`（默认开）与场景模式显示；重配置时在 `ARWorldTrackingConfiguration` 上启用 `sceneReconstruction = .meshWithClassification`（支持时）、`frameSemantics` 加入 `.sceneDepth` 与 `.personSegmentationWithDepth`（支持时），ARView `.occlusion` + `.collision`，仍保留 horizontal plane + environmentTexturing automatic + ARView 相机 + Vision 手部 + 3DGS 后处理；关闭开关则恢复 build 32 的轻配置并重置 AR 会话/统计。HUD 显示 `场景模式：水平平面+网格+深度+人物分割+遮挡`。CI run #113 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #33 发布 **1.0 (33)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**下一步需用户在重配置开/关下各测 100k@75%、100k@50% 的 AR 帧率与整帧 GPU，确认网格+遮挡后的真实余量；尚未接入虚式·茈/圣诞树真实高斯特效层。**
 
+> 2026-12-27 **build 33 真机复核（用户截图）**：四个组合均为约60fps、手部1.00——**重配置 ON 100k@75%**：60.0fps / GPU12.4ms / 渲染905×1967，场景模式确认“水平平面+网格+深度+人物分割+遮挡”；**重配置 OFF 100k@75%**：60.0fps / GPU13.5ms / 水平平面+无遮挡；**重配置 OFF 100k@50%**：60.1fps / GPU13.0ms / 603×1311；**重配置 ON 100k@50%**：60.2fps / GPU11.0ms / 603×1311 / 全重配置。结论：该机在 `meshWithClassification + occlusion + sceneDepth + personSegmentationWithDepth + Vision手部 + 100k@75%或50%高斯` 下仍保持60fps，开重配置没有可见退化（GPU甚至略低，属测量/运行波动）；重配置已在真机上确认生效。**下一阶段**：可开始接第一个真实高斯效果层（优先虚式·茈释放烟雾/余烬，建议先20k–50k并限制总GPU <14ms），随后再上真实各向异性/MLP资产；当前仍未完成效果层集成，不能把探针性能当作完整玩法验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
