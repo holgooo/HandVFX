@@ -57,6 +57,8 @@
 
 > 2026-12-27 **build 32（联合探针真机结果 + AR后处理格式修复）**：用户 build 31 截图（1206×2622）：`100k @75%` AR帧率60.1 / 整帧GPU13.4ms / overlay CPU0.06ms；`100k @50%` 60.0fps / GPU5.6ms / CPU0.10ms；`50k @100%` 59.9fps / GPU13.2ms / CPU0.06ms；可见手时手部置信度1.00，用户反馈手部识别稳定。说明 **ARKit+水平平面+ARView相机+Vision手部+sort-free高斯叠加** 在纯预算探针上可到60fps，100k@50%还有明显余量；但截图中相机背景/颜色呈红黑通道错乱，原因是 overlay pipeline 固定写 `.bgra8Unorm`，而 ARView postProcess 的 targetColorTexture 可能是 HDR/扩展范围格式（或设备需要 bgra8 兼容视图），release 下不报错但输出错色。build 32 改为 **按 targetColorTexture 实际 pixelFormat 动态缓存 overlay pipeline**；非 apple2 设备用 `makeTextureView(pixelFormat:.bgra8Unorm)` 兼容输出；同时保留内部渲染分辨率缩放。CI run #110 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #32 发布 **1.0 (32)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**待用户用 build 32 确认红黑错色消失且性能不退化**；场景网格/遮挡、MLP、真实各向异性资产与现有特效仍未加入该探针。
 
+> 2026-12-27 **build 32 真机复核（用户反馈）**：相机颜色已恢复正常（像素格式修复生效）；`100k @75%` AR 帧率60fps、整帧GPU15–16ms；`100k @50%` 60fps、整帧GPU12–13ms。build 31 同机曾显示100k@50% GPU5.6ms，build32 为12–13ms，说明跨版本 GPU 计时/格式管线开销有差异，但同一 build 下两档均稳定60fps。**联合基线结论**：ARKit+水平平面+ARView相机+Vision手部+等向3DGS后处理可保60fps；100k@75%只剩约0.7–1.7ms预算，100k@50%余量约3.7–4.7ms，后者更适合作后续玩法基线。尚未包含 sceneReconstruction/遮挡、MLP/各向异性真实资产、原有效果。下一步应先把 `sceneReconstruction=.meshWithClassification` + `.occlusion`（与现有圣诞树AR一致的配置）加入联合探针复测，再接入虚式·茈体积层/圣诞树真实高斯特效，不能把当前结果当作完整AR玩法验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
