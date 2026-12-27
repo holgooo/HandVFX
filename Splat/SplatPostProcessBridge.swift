@@ -69,13 +69,21 @@ final class SplatPostProcessBridge: @unchecked Sendable {
         guard let core, let buffer, count > 0 else { return }
 
         let start = CACurrentMediaTime()
+        let outputTexture: MTLTexture
+        if context.device.supportsFamily(.apple2) {
+            outputTexture = context.targetColorTexture
+        } else if let fallback = context.targetColorTexture.makeTextureView(pixelFormat: .bgra8Unorm) {
+            outputTexture = fallback
+        } else {
+            return
+        }
         do {
             try core.encodeOverlay(
                 commandBuffer: context.commandBuffer,
                 gaussians: buffer, count: count, time: frameTime,
                 view: view, projection: projection,
                 sourceColor: context.sourceColorTexture,
-                targetColor: context.targetColorTexture,
+                targetColor: outputTexture,
                 renderScale: scale
             )
         } catch {

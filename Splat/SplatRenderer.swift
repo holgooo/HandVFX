@@ -33,7 +33,9 @@ final class SplatRenderCore {
     let queue: MTLCommandQueue
     private let splatPipeline: MTLRenderPipelineState
     private let compositePipeline: MTLRenderPipelineState
-    private let overlayPipeline: MTLRenderPipelineState
+    private let fullscreenVertexFunction: MTLFunction
+    private let overlayFragmentFunction: MTLFunction
+    private var overlayPipelines: [UInt: MTLRenderPipelineState] = [:]
     private var accumTexture: MTLTexture?
     private var transTexture: MTLTexture?
     private var textureSize = (width: 0, height: 0)
@@ -81,11 +83,8 @@ final class SplatRenderCore {
         compositeDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         compositePipeline = try device.makeRenderPipelineState(descriptor: compositeDescriptor)
 
-        let overlayDescriptor = MTLRenderPipelineDescriptor()
-        overlayDescriptor.vertexFunction = try function("splat_fullscreen_vertex")
-        overlayDescriptor.fragmentFunction = try function("splat_overlay_composite_fragment")
-        overlayDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        overlayPipeline = try device.makeRenderPipelineState(descriptor: overlayDescriptor)
+        fullscreenVertexFunction = try function("splat_fullscreen_vertex")
+        overlayFragmentFunction = try function("splat_overlay_composite_fragment")
     }
 
     func encode(
@@ -220,14 +219,30 @@ final class SplatRenderCore {
         overlayPass.colorAttachments[0].loadAction = .clear
         overlayPass.colorAttachments[0].storeAction = .store
         overlayPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let overlayState = try overlayPipeline(for: targetColor.pixelFormat)
         guard let overlayEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: overlayPass) else { return }
-        overlayEncoder.setRenderPipelineState(overlayPipeline)
+        overlayEncoder.setRenderPipelineState(overlayState)
         overlayEncoder.setFragmentTexture(accumTexture, index: 0)
         overlayEncoder.setFragmentTexture(transTexture, index: 1)
         overlayEncoder.setFragmentTexture(sourceColor, index: 2)
         overlayEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<SplatUniforms>.stride, index: 1)
         overlayEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         overlayEncoder.endEncoding()
+    }
+
+    /// ARView may hand us an HDR / extended-range target (especially on Retina
+    /// devices). The overlay pipeline must match its pixel format exactly;
+    /// otherwise release Metal can write channel-swizzled garbage without
+    /// throwing from our encoder.
+    private func overlayPipeline(for pixelFormat: MTLPixelFormat) throws -> MTLRenderPipelineState {
+        if let cached = overlayPipelines[pixelFormat.rawValue] { return cached }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = fullscreenVertexFunction
+        descriptor.fragmentFunction = overlayFragmentFunction
+        descriptor.colorAttachments[0].pixelFormat = pixelFormat
+        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        overlayPipelines[pixelFormat.rawValue] = pipeline
+        return pipeline
     }
 }
 
