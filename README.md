@@ -53,6 +53,8 @@
 
 > 2026-12-27 **build 30 真机复测（用户反馈）**：连续 3 分钟三档均未热降频——`100k @75%` 稳定 60fps / GPU 15ms / CPU 0.1–0.2ms；`100k @50%` 57–60fps / GPU 14.6–15.1ms / CPU 0.1–0.2ms；`50k @100%` 60fps / GPU 15ms / CPU 0.1–0.3ms。build 29 同机全原生 50k 曾为 60.9fps / GPU 9.8ms，说明 build 30 的完成帧率/GPU 计时统计更保守或队列语义不同，跨 build 的 GPU 绝对值不应直接比较；同一 build 内相对档位与用户观感（3分钟不降频、稳定60fps）才是结论依据。结论：**排序无关 OIT 的简化等向高斯探针在这台 iPhone 上，50k 全原生分辨率、100k 75%内部分辨率可稳定60fps且3分钟不热降；100k 50%反而只有57–60fps，不是更优档位**。15ms GPU 已用掉 16.7ms 帧预算约90%，尚未叠加 ARKit 相机、场景/平面、Vision 手部、ARView 及现有特效；因此这只是 splat 层的性能上限，不是 HandVFX AR 可流畅60fps的验收。下一步必须先做 ARKit+Vision+splat 叠加的预算测试，再考虑真实各向异性/MLP 资产。
 
+> 2026-12-27 **build 31（ARKit + Vision + 3DGS 联合预算探针）**：新增 `SplatARLabController`、`SplatPostProcessBridge`、`SplatARLabView`，从 **设置 → 3DGS 实时渲染验证 → 打开 ARKit + Vision 联合探针** 进入。实际同时运行：`ARWorldTrackingConfiguration` + 水平平面检测 + environmentTexturing automatic + ARView 相机/场景 + Vision 手部检测（ARFrame.capturedImage，~30Hz 后台队列，仅检测存在/置信度）+ 3DGS 叠加；高斯在 **ARView.renderCallbacks.postProcess 的同一个 command buffer** 中渲染（两个 rgba16Float 附件累加颜色/权重与透射率，内部按100/75/50%分辨率渲染，再与 AR camera sourceColor 合成；相机相对物体位于前方3m）；HUD 的 **整帧 GPU ms、完成帧率、overlay CPU提交** 均包含/对应 ARView 整帧 command buffer，手部指示灯显示 Vision 状态；可切 5k/20k/50k/100k 与渲染分辨率。新增测试：overlay shader 编译函数存在、离屏 AR 背景保留+高斯覆盖有变化像素且角落背景不变。CI run #108 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #31 发布 **1.0 (31)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**该探针未启用 sceneReconstruction/遮挡、MLP、各向异性真实资产、现有二维特效或 AR 圣诞树手势，只测联合预算；真机结果待用户测试。**
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
