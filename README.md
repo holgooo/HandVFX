@@ -69,6 +69,8 @@
 
 > 2026-12-27 **build 35（真实虚式·茈管线接入高斯余烬/烟雾层）**：`HollowPurpleRenderer` 在原生虚式·茈最终 composite 后增加 Gaussian burst overlay：`SplatRenderCore`（24,000 个 `SplatBurstSample`，紫蓝烟+橙金火星）与 `splatBurstBuffer` 在 renderer 初始化时创建；当状态机处于 `.impact` 或 `.cooldown` 且 `impactAge < 1.86s` 时，先把原 HP composite 渲染到 `overlayInputTexture`，再以 `state.flightCenter`（impactCenter）为屏幕原点、以 `state.impactAge` 为生命周期、深度2.0m、55°视场投影执行 `encodeOverlay` 合成到最终输出；自动跟随真实释放→IMPACT 的状态，而不是按钮/计时器驱动。原 HP 状态机、手势释放、程序化冲击波/裂隙/粒子/光晕等未改；24k 高斯固定紫/蓝+少量橙金火星（未按本次 HP 的彩色参数或阶段改变颜色）。若 runtime shader 不可用则静默跳过 overlay，保留原有效果。CI run #119 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #35 发布 **1.0 (35)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**待真机验证**：真实手势释放后冲击点高斯烟雾可见性、观感（是否更像虚式·茈）、1080p/4K录制帧耗时与热稳定；本轮没有新增真机性能测量，不能把成功编译当作真机验收。
 
+> 2026-12-27 **build 36（手离开自动停止覆盖全部特效阶段 + 高斯烟雾分层）**：用户 build 35 真机反馈：接入手势后高斯烟雾出现，但手离开屏幕后巨大紫色残效不消失、烟雾不像真实。状态机 `outOfViewGrace` 现在对**所有非 idle 阶段**生效（GATHER/CHARGE/RELEASE/FLIGHT/IMPACT/COOLDOWN 只要物理手缺失超过150ms就 `cancelGather → idle` 并清空粒子/闪白/震动/冲击状态）；已发射球也不再继续留效；同步修正回归测试（正常连续效果测试提供可见手；手丢失测试断言回 idle 且粒子清零）。外观上把高斯分成两层：约84%慢速低透明深紫/蓝烟（sigma 0.012–0.034、拖动0.75–1.3、寿命0.86–1.72s、透明度0.095–0.265、少量magenta混合），约16%快速细小高亮橙金/亮白火星（sigma0.0028–0.0076、拖动2.2–3.2、寿命0.48–1.23s、透明度0.64–0.94）；shader 的阻力改为读取每高斯 `scale.w`，不再固定2.4。CI run #122 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #36 发布 **1.0 (36)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**观感仍待真机用户确认**；本轮未做新的真机测量/视觉验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
