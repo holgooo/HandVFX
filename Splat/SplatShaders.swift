@@ -55,7 +55,7 @@ enum SplatShaderSource {
             float life = max(0.05, g.rotation.w);
             float age = max(0.0, u.params.y);
             float k = clamp(age / life, 0.0, 1.0);
-            float drag = 2.4;
+            float drag = max(0.55, g.scale.w);
             float travel = (1.0 - exp(-drag * age)) / drag;
             position += g.rotation.xyz * travel;
             position.y -= 0.18 * age * age;

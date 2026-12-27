@@ -100,32 +100,54 @@ enum SplatBurstSample {
             let radial = sqrt(max(0, 1.0 - z * z))
             let theta = 2.0 * Float.pi * SplatSample.random(i, 102)
             let direction = SIMD3<Float>(radial * cos(theta), z, radial * sin(theta))
-            let startRadius = 0.025 + 0.15 * pow(SplatSample.random(i, 103), 1.5)
-            let start = direction * startRadius
-            let speed = 0.55 + 1.8 * pow(SplatSample.random(i, 104), 1.3)
-            let tangent = SIMD3<Float>(-direction.z, 0.22, direction.x)
-            let swirl = 0.12 + 0.40 * SplatSample.random(i, 105)
-            let rise = 0.22 + 0.48 * SplatSample.random(i, 106)
-            let velocity = direction * speed + tangent * swirl + SIMD3<Float>(0, rise, 0)
-            let life = 0.78 + 1.05 * SplatSample.random(i, 107)
-            let isEmber = SplatSample.random(i, 108) < 0.12
+            let isEmber = SplatSample.random(i, 108) < 0.16
+            // Smoke and embers are two distinct populations: heavy, slow,
+            // low-opacity violet plasma with a large drag, and sparse fast,
+            // small, bright sparks with a short life. This gives the burst a
+            // reading of layered volume instead of one uniform pale fog.
+            let startRadius: Float
+            let speed: Float
+            let swirl: Float
+            let rise: Float
+            let life: Float
+            let sigma: Float
+            let opacity: Float
+            let drag: Float
             var color: SIMD3<Float>
             if isEmber {
-                color = SplatSample.random(i, 109) < 0.28 ? hot : ember
+                startRadius = 0.025 + 0.08 * pow(SplatSample.random(i, 103), 1.5)
+                speed = 1.0 + 1.4 * pow(SplatSample.random(i, 104), 1.2)
+                swirl = 0.10 + 0.32 * SplatSample.random(i, 105)
+                rise = 0.18 + 0.42 * SplatSample.random(i, 106)
+                life = 0.48 + 0.75 * SplatSample.random(i, 107)
+                sigma = 0.0028 + 0.0048 * SplatSample.random(i, 112)
+                opacity = 0.64 + 0.30 * SplatSample.random(i, 114)
+                drag = 2.2 + 1.0 * SplatSample.random(i, 116)
+                let warm = ember + (hot - ember) * SplatSample.random(i, 109)
+                color = SplatSample.random(i, 110) < 0.25 ? hot : warm
             } else {
+                startRadius = 0.04 + 0.20 * pow(SplatSample.random(i, 103), 1.5)
+                speed = 0.24 + 0.90 * pow(SplatSample.random(i, 104), 1.5)
+                swirl = 0.07 + 0.23 * SplatSample.random(i, 105)
+                rise = 0.10 + 0.32 * SplatSample.random(i, 106)
+                life = 0.86 + 0.86 * SplatSample.random(i, 107)
+                sigma = 0.012 + 0.022 * pow(SplatSample.random(i, 113), 1.4)
+                opacity = 0.095 + 0.17 * SplatSample.random(i, 115)
+                drag = 0.75 + 0.55 * SplatSample.random(i, 117)
                 color = blue + (violet - blue) * SplatSample.random(i, 110)
-                color *= 0.78 + 0.22 * SplatSample.random(i, 111)
+                let magenta = SIMD3<Float>(0.52, 0.12, 0.60)
+                if SplatSample.random(i, 111) < 0.22 {
+                    color = color + (magenta - color) * 0.55
+                }
+                color *= 0.62 + 0.22 * SplatSample.random(i, 118)
             }
-            let sigma: Float = isEmber
-                ? 0.0035 + 0.005 * SplatSample.random(i, 112)
-                : 0.008 + 0.015 * pow(SplatSample.random(i, 113), 1.4)
-            let opacity: Float = isEmber
-                ? 0.70 + 0.25 * SplatSample.random(i, 114)
-                : 0.26 + 0.26 * SplatSample.random(i, 115)
+            let tangent = SIMD3<Float>(-direction.z, 0.22, direction.x)
+            let start = direction * startRadius
+            let velocity = direction * speed + tangent * swirl + SIMD3<Float>(0, rise, 0)
             result.append(SplatGPU(
                 positionOpacity: SIMD4<Float>(start.x, start.y, start.z, opacity),
                 color: SIMD4<Float>(color.x, color.y, color.z, 1),
-                scale: SIMD4<Float>(sigma, sigma, sigma, 0),
+                scale: SIMD4<Float>(sigma, sigma, sigma, drag),
                 rotation: SIMD4<Float>(velocity.x, velocity.y, velocity.z, life)
             ))
         }

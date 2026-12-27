@@ -103,7 +103,7 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertLessThan(machine.lastCharge, 0.95, "Release happened before a full CHARGE")
     }
 
-    func testHandLossCancelsChargeButFlightAndImpactFinishWithoutHands() {
+    func testHandLossCancelsChargeAndAlsoStopsLaunchedOrImpactEffect() {
         let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
         let both = pair(blueTip: 0.44, redTip: 0.56)
@@ -125,14 +125,17 @@ final class HollowPurpleStateMachineTests: XCTestCase {
             if machine.phase == .release { break }
         }
         XCTAssertEqual(machine.phase, .release)
-        var reachedImpact = false
-        for _ in 0..<80 {
+        // Once fired, moving the hand out of the camera must not leave the
+        // projectile / impact cloud hanging on screen.
+        var returnedToIdle = false
+        for _ in 0..<20 {
             time += 0.02
             machine.update(hands: [], at: time, aspect: aspect)
-            if machine.phase == .impact { reachedImpact = true }
+            if machine.phase == .idle { returnedToIdle = true; break }
         }
-        XCTAssertTrue(reachedImpact)
-        XCTAssertNotEqual(machine.phase, .idle)
+        XCTAssertTrue(returnedToIdle)
+        XCTAssertEqual(machine.phase, .idle)
+        XCTAssertEqual(machine.particles.count, 0)
     }
 
     func testSingleHandOnlyMaintainsBlueGatherAndNeverCharges() {

@@ -38,9 +38,10 @@ final class SplatRenderTests: XCTestCase {
             for sample in gaussians.prefix(200) {
                 XCTAssertTrue(sample.positionOpacity.x.isFinite)
                 XCTAssertTrue(sample.rotation.x.isFinite)
-                XCTAssertGreaterThan(sample.rotation.w, 0.5)
+                XCTAssertGreaterThan(sample.rotation.w, 0.4)
                 XCTAssertLessThan(sample.rotation.w, 2.0)
                 XCTAssertGreaterThan(sample.scale.x, 0)
+                XCTAssertGreaterThan(sample.scale.w, 0.5)
             }
         }
     }
