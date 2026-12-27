@@ -59,6 +59,8 @@
 
 > 2026-12-27 **build 32 真机复核（用户反馈）**：相机颜色已恢复正常（像素格式修复生效）；`100k @75%` AR 帧率60fps、整帧GPU15–16ms；`100k @50%` 60fps、整帧GPU12–13ms。build 31 同机曾显示100k@50% GPU5.6ms，build32 为12–13ms，说明跨版本 GPU 计时/格式管线开销有差异，但同一 build 下两档均稳定60fps。**联合基线结论**：ARKit+水平平面+ARView相机+Vision手部+等向3DGS后处理可保60fps；100k@75%只剩约0.7–1.7ms预算，100k@50%余量约3.7–4.7ms，后者更适合作后续玩法基线。尚未包含 sceneReconstruction/遮挡、MLP/各向异性真实资产、原有效果。下一步应先把 `sceneReconstruction=.meshWithClassification` + `.occlusion`（与现有圣诞树AR一致的配置）加入联合探针复测，再接入虚式·茈体积层/圣诞树真实高斯特效，不能把当前结果当作完整AR玩法验收。
 
+> 2026-12-27 **build 33（联合探针重配置：网格重建 + 遮挡 + 深度 + 人物分割）**：`SplatARLabController` 新增 `heavyAREnabled`（默认开）与场景模式显示；重配置时在 `ARWorldTrackingConfiguration` 上启用 `sceneReconstruction = .meshWithClassification`（支持时）、`frameSemantics` 加入 `.sceneDepth` 与 `.personSegmentationWithDepth`（支持时），ARView `.occlusion` + `.collision`，仍保留 horizontal plane + environmentTexturing automatic + ARView 相机 + Vision 手部 + 3DGS 后处理；关闭开关则恢复 build 32 的轻配置并重置 AR 会话/统计。HUD 显示 `场景模式：水平平面+网格+深度+人物分割+遮挡`。CI run #113 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #33 发布 **1.0 (33)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**下一步需用户在重配置开/关下各测 100k@75%、100k@50% 的 AR 帧率与整帧 GPU，确认网格+遮挡后的真实余量；尚未接入虚式·茈/圣诞树真实高斯特效层。**
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
