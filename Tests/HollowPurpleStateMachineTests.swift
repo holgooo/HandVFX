@@ -45,9 +45,16 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.phase, .release)
         for _ in 0..<40 { tick(separated) }
         XCTAssertEqual(machine.phase, .impact)
-        for _ in 0..<45 { tick([]) }
+        // Keep the hand in view: out-of-view now cancels even impact/cooldown.
+        for _ in 0..<45 {
+            tick(separated)
+            if machine.phase == .cooldown { break }
+        }
         XCTAssertEqual(machine.phase, .cooldown)
-        for _ in 0..<55 { tick([]) }
+        for _ in 0..<55 {
+            tick(separated)
+            if machine.phase == .idle { break }
+        }
         XCTAssertEqual(machine.phase, .idle)
         XCTAssertEqual(seen, [.gather, .charge, .release, .flight, .impact, .cooldown, .idle])
     }
