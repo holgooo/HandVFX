@@ -197,6 +197,7 @@ final class HollowPurpleStateMachine {
     private var rightSpeed: Float = 0
     private var sizeHistory: [(time: Double, size: Float)] = []
     private var usesFrontCamera = false
+    private var awaitingHandReset = false
     private var gatherAccumulator: Float = 0
     private var chargeAccumulator: Float = 0
     private(set) var particles: [HollowParticle] = []
@@ -232,6 +233,7 @@ final class HollowPurpleStateMachine {
         lastBothHandsAt = time
         lastFirstSeenAt = time
         lastAnyHandSeenAt = time
+        awaitingHandReset = false
         firstHandKey = nil
         blueStartedAt = time
         redEnteredAt = nil
@@ -287,8 +289,9 @@ final class HollowPurpleStateMachine {
         resolvedAspect = max(0.2, aspect)
         usesFrontCamera = isFrontCamera
         let rawHands = makeHands(from: hands)
+        if hands.isEmpty { awaitingHandReset = false }
         if !hands.isEmpty { lastAnyHandSeenAt = now }
-        if firstHandKey == nil, phase == .idle, let first = rawHands.first {
+        if firstHandKey == nil, phase == .idle, !awaitingHandReset, let first = rawHands.first {
             // The first hand that enters owns the blue orb. It may be either the
             // physical left or right hand; internal slot "left" means first.
             firstHandKey = first.key
@@ -531,6 +534,10 @@ final class HollowPurpleStateMachine {
             }
         case .cooldown:
             if now - phaseStartedAt >= HollowPurpleConfig.cooldownDuration {
+                // Do not chain into a new gather while the same hand is still
+                // detected. Otherwise a false-positive / lingering hand keeps
+                // replaying IMPACT forever and looks like a persistent effect.
+                awaitingHandReset = true
                 enterIdle(at: now)
             }
         }

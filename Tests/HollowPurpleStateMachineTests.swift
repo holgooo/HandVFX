@@ -84,6 +84,29 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         XCTAssertEqual(state?.gatherProgress ?? 0, 1, accuracy: 0.001)
     }
 
+    func testHandMustLeaveAfterCooldownBeforeANewEffectCanStart() {
+        let machine = HollowPurpleStateMachine(singleHandMode: false)
+        var time = 0.0
+        let both = pair(blueTip: 0.44, redTip: 0.56)
+        let separated = pair(blueTip: 0.16, redTip: 0.84)
+        func feed(_ hands: [HandObservation], _ count: Int) {
+            for _ in 0..<count { time += 0.02; machine.update(hands: hands, at: time, aspect: aspect) }
+        }
+        while machine.phase != .charge && time < 4 { feed(both, 1) }
+        feed(both, 30)
+        while machine.phase != .release && time < 6 { feed(separated, 1) }
+        XCTAssertEqual(machine.phase, .release)
+        while machine.phase != .idle && time < 10 { feed(separated, 1) }
+        XCTAssertEqual(machine.phase, .idle)
+        // A lingering hand/false positive must not immediately replay the
+        // effect after cooldown.
+        feed(separated, 30)
+        XCTAssertEqual(machine.phase, .idle)
+        feed([], 2)
+        feed(both, 40)
+        XCTAssertNotEqual(machine.phase, .idle, "A fresh hand appearance may start a new gather")
+    }
+
     func testCanReleaseBeforeChargeCompletes() {
         let machine = HollowPurpleStateMachine(singleHandMode: false)
         var time = 0.0
