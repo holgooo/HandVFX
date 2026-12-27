@@ -63,6 +63,8 @@
 
 > 2026-12-27 **build 33 真机复核（用户截图）**：四个组合均为约60fps、手部1.00——**重配置 ON 100k@75%**：60.0fps / GPU12.4ms / 渲染905×1967，场景模式确认“水平平面+网格+深度+人物分割+遮挡”；**重配置 OFF 100k@75%**：60.0fps / GPU13.5ms / 水平平面+无遮挡；**重配置 OFF 100k@50%**：60.1fps / GPU13.0ms / 603×1311；**重配置 ON 100k@50%**：60.2fps / GPU11.0ms / 603×1311 / 全重配置。结论：该机在 `meshWithClassification + occlusion + sceneDepth + personSegmentationWithDepth + Vision手部 + 100k@75%或50%高斯` 下仍保持60fps，开重配置没有可见退化（GPU甚至略低，属测量/运行波动）；重配置已在真机上确认生效。**下一阶段**：可开始接第一个真实高斯效果层（优先虚式·茈释放烟雾/余烬，建议先20k–50k并限制总GPU <14ms），随后再上真实各向异性/MLP资产；当前仍未完成效果层集成，不能把探针性能当作完整玩法验收。
 
+> 2026-12-27 **build 34（第一个动态高斯效果原型：虚式·茈余烬/烟雾层）**：在 ARKit+Vision 联合探针中加入效果模式——`SplatAREffectMode.orb`（静态球）与 `.burst`（余烬/烟雾，按钮「重新释放」触发，生命周期0.78–1.83s）；新增 `SplatBurstSample.generate(count:)`（紫蓝等离子烟 + 约12%橙/金色火星，随机初速度/上浮/切向旋涡/半径与透明度），`SplatGPU.rotation.xyz` 存速度、`w` 存寿命；Metal vertex 新增动态分支（阻力 `2.4`、上浮/重力、旋涡、sigma 随寿命扩张、透明度二次淡出），fragment 沿用等向 alpha 与深度权重 OIT；bridge/uniform 新增 `effectAge/effectActive`，静态模式 params.z=0 完全不变。新增测试 `testBurstSampleProducesDynamicGaussians`（20k/40k）。**注意：这是按钮触发的实验室效果原型，尚未接入虚式·茈真实手势状态机/相机渲染管线，也不是真实各向异性训练资产或 MLP。** CI run #116 模拟器测试与 device 编译通过；`TestFlight upload` run #34 发布 **1.0 (34)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。待用户用20k–40k + 100k@50%全重配置验收效果表现与 GPU/FPS。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
