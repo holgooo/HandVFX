@@ -84,6 +84,8 @@ enum SplatSample {
 /// centre. `rotation.w` stores lifetime seconds; xyz stores camera-space
 /// velocity in m/s for the vertex shader animation.
 enum SplatBurstSample {
+    static let defaultCount = 24_000
+
     static func generate(count: Int) -> [SplatGPU] {
         let n = max(1, count)
         var result: [SplatGPU] = []

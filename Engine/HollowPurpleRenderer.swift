@@ -56,6 +56,10 @@ final class HollowPurpleRenderer: @unchecked Sendable {
     private var bloomSize = (width: 0, height: 0)
     private var outputPool: CVPixelBufferPool?
     private var poolSize = (width: 0, height: 0)
+    private var splatCore: SplatRenderCore?
+    private var splatBurstBuffer: MTLBuffer?
+    private var overlayInputTexture: MTLTexture?
+    private var overlayInputSize = (width: 0, height: 0)
 
     init(device: MTLDevice, commandQueue: MTLCommandQueue) throws {
         guard let library = device.makeDefaultLibrary() else {
@@ -122,6 +126,16 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         self.compositePipeline = try pipeline("hp_composite_fragment", .bgra8Unorm)
         self.sampler = sampler
         self.textureCache = textureCache
+        // Optional Gaussian impact smoke/ember layer. If the runtime shader
+        // fails to compile we keep the original native effect untouched.
+        if let core = try? SplatRenderCore(device: device) {
+            self.splatCore = core
+            let burst = SplatBurstSample.generate(count: SplatBurstSample.defaultCount)
+            self.splatBurstBuffer = burst.withUnsafeBytes { raw -> MTLBuffer? in
+                guard let base = raw.baseAddress else { return nil }
+                return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+            }
+        }
     }
 
     func render(camera: CVPixelBuffer, width: Int, height: Int, state: HollowPurpleRenderState) -> Output? {
@@ -208,7 +222,16 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         blurVEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         blurVEncoder.endEncoding()
 
-        let compositeDescriptor = passDescriptor(texture: outputMapped.0, clear: true)
+        let burstActive = (state.phase == .impact || state.phase == .cooldown)
+            && state.impactAge < 1.86 && splatCore != nil && splatBurstBuffer != nil
+        if burstActive {
+            if overlayInputSize.width != width || overlayInputSize.height != height || overlayInputTexture == nil {
+                overlayInputTexture = makeRenderTexture(.bgra8Unorm, width: width, height: height)
+                overlayInputSize = (width, height)
+            }
+        }
+        let compositeTarget = burstActive ? (overlayInputTexture ?? outputMapped.0) : outputMapped.0
+        let compositeDescriptor = passDescriptor(texture: compositeTarget, clear: true)
         guard let compositeEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: compositeDescriptor) else { return nil }
         compositeEncoder.setViewport(viewport(width: width, height: height))
         compositeEncoder.setRenderPipelineState(compositePipeline)
@@ -219,6 +242,30 @@ final class HollowPurpleRenderer: @unchecked Sendable {
         compositeEncoder.setFragmentBytes(&uniforms, length: MemoryLayout<HollowShaderUniforms>.stride, index: 0)
         compositeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         compositeEncoder.endEncoding()
+
+        if burstActive, let overlayInputTexture, let splatCore, let splatBurstBuffer {
+            let focal = Float(height) * 0.5 / tan(55.0 * Float.pi / 360.0)
+            var projection = matrix_identity_float4x4
+            projection.columns.0.x = focal * 2 / Float(width)
+            let depth: Float = 2.0
+            let xCamera = (state.flightCenter.x * Float(width) - Float(width) * 0.5) * depth / focal
+            let yCamera = (Float(height) * 0.5 - state.flightCenter.y * Float(height)) * depth / focal
+            var viewMatrix = matrix_identity_float4x4
+            viewMatrix.columns.3 = SIMD4<Float>(xCamera, yCamera, -depth, 1)
+            try? splatCore.encodeOverlay(
+                commandBuffer: commandBuffer,
+                gaussians: splatBurstBuffer,
+                count: SplatBurstSample.defaultCount,
+                time: state.time,
+                view: viewMatrix,
+                projection: projection,
+                sourceColor: overlayInputTexture,
+                targetColor: outputMapped.0,
+                renderScale: 1.0,
+                effectAge: state.impactAge,
+                effectActive: true
+            )
+        }
 
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
