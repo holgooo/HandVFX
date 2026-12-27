@@ -67,6 +67,8 @@
 
 > 2026-12-27 **build 34 真机结果（用户截图）**：动态高斯余烬/烟雾已可见且无颜色异常；均为重配置 ON（水平平面+网格+深度+人物分割+遮挡）——`100k @100%` burst：58.7fps / GPU15.6ms / render1206×2622（贴近16.7ms预算）；`100k @75%`：59.2–60.6fps / GPU12.3–12.9ms / render905×1967（约4ms余量）；`20k @100%`：61.2fps / GPU9.0ms / render1206×2622（约7.7ms余量）。视觉上能读到紫蓝色软雾与稀疏亮点，但还缺明亮能量核心、强对比的电弧/火焰边界与明确向外喷发的方向张力，更像半透明烟团而非参考视频的“虚式·茈”释放；当前仍是按钮触发、相机前3m、非真实手势/碰撞点驱动。结论：**预算允许把高斯余烬用作20k–40k局部特效层；100k@100% burst只剩约1.1ms预算不建议作为默认；100k@75%或20k@100%是稳妥档**。下一步是把余烬 origin 接到虚式·茈的 orb/release/impact 状态，先接入真实点击/手势触发，再提升核心亮度、阶段性喷射和红蓝电弧层；当前不宣称完整玩法完成。
 
+> 2026-12-27 **build 35（真实虚式·茈管线接入高斯余烬/烟雾层）**：`HollowPurpleRenderer` 在原生虚式·茈最终 composite 后增加 Gaussian burst overlay：`SplatRenderCore`（24,000 个 `SplatBurstSample`，紫蓝烟+橙金火星）与 `splatBurstBuffer` 在 renderer 初始化时创建；当状态机处于 `.impact` 或 `.cooldown` 且 `impactAge < 1.86s` 时，先把原 HP composite 渲染到 `overlayInputTexture`，再以 `state.flightCenter`（impactCenter）为屏幕原点、以 `state.impactAge` 为生命周期、深度2.0m、55°视场投影执行 `encodeOverlay` 合成到最终输出；自动跟随真实释放→IMPACT 的状态，而不是按钮/计时器驱动。原 HP 状态机、手势释放、程序化冲击波/裂隙/粒子/光晕等未改；24k 高斯固定紫/蓝+少量橙金火星（未按本次 HP 的彩色参数或阶段改变颜色）。若 runtime shader 不可用则静默跳过 overlay，保留原有效果。CI run #119 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #35 发布 **1.0 (35)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**待真机验证**：真实手势释放后冲击点高斯烟雾可见性、观感（是否更像虚式·茈）、1080p/4K录制帧耗时与热稳定；本轮没有新增真机性能测量，不能把成功编译当作真机验收。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
