@@ -71,6 +71,8 @@
 
 > 2026-12-27 **build 36（手离开自动停止覆盖全部特效阶段 + 高斯烟雾分层）**：用户 build 35 真机反馈：接入手势后高斯烟雾出现，但手离开屏幕后巨大紫色残效不消失、烟雾不像真实。状态机 `outOfViewGrace` 现在对**所有非 idle 阶段**生效（GATHER/CHARGE/RELEASE/FLIGHT/IMPACT/COOLDOWN 只要物理手缺失超过150ms就 `cancelGather → idle` 并清空粒子/闪白/震动/冲击状态）；已发射球也不再继续留效；同步修正回归测试（正常连续效果测试提供可见手；手丢失测试断言回 idle 且粒子清零）。外观上把高斯分成两层：约84%慢速低透明深紫/蓝烟（sigma 0.012–0.034、拖动0.75–1.3、寿命0.86–1.72s、透明度0.095–0.265、少量magenta混合），约16%快速细小高亮橙金/亮白火星（sigma0.0028–0.0076、拖动2.2–3.2、寿命0.48–1.23s、透明度0.64–0.94）；shader 的阻力改为读取每高斯 `scale.w`，不再固定2.4。CI run #122 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #36 发布 **1.0 (36)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**观感仍待真机用户确认**；本轮未做新的真机测量/视觉验收。
 
+> 2026-12-27 **build 37（阻止虚式·茈自动循环播放 / 需手离场重置）**：用户 build 36 截图仍见持续扭曲与紫色特效。除“无手>150ms取消所有非idle阶段”外，发现另一个根因：完整循环 COOLDOWN→IDLE 后，若同一只手/误检手仍在 `hands` 中，下一帧会立即重新 GATHER→CHARGE→RELEASE→IMPACT，表现为特效不停重播。新增 `awaitingHandReset` latch：COOLDOWN 结束进入 idle 时置 true，只有收到 `hands.isEmpty` 才清除；之后必须有新的一次手出现才允许重新 GATHER。自动取消（无手）路径天然清空 latch；`reset` 清空。新增回归测试 `testHandMustLeaveAfterCooldownBeforeANewEffectCanStart`：完整释放后手仍在时持续 idle，手离场后再出现才可重新开始。CI run #124 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #37 发布 **1.0 (37)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需真机确认彻底停止**；现在的UX是每次释放结束后需要把手移出镜头再重新举起才能启动下一次虚式·茈。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
