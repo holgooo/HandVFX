@@ -97,6 +97,17 @@ struct SplatARLabView: View {
                 .pickerStyle(.segmented)
             }
 
+            HStack(spacing: 8) {
+                Toggle("网格重建 + 遮挡（重配置）", isOn: $controller.heavyAREnabled)
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .tint(.green)
+                Spacer(minLength: 0)
+            }
+            Text("场景模式：\(controller.sceneModeText) · 切换会重置 AR 会话")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+
             HStack(spacing: 0) {
                 metric(title: "AR帧率", value: String(format: "%.1f", controller.fps))
                 divider
@@ -109,7 +120,7 @@ struct SplatARLabView: View {
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.82))
 
-            Text("联合探针：ARWorldTracking + 水平平面检测 + ARView 相机 + Vision 手部(30Hz) + 高斯叠加（ARView 后处理，计入整帧 GPU 时间）。未启用场景网格重建/遮挡，未加 MLP/各向异性资产/现有特效。")
+            Text("联合探针：ARWorldTracking + 水平平面 + ARView 相机 + Vision 手部(30Hz) + 高斯叠加。重配置开启 meshWithClassification / occlusion / sceneDepth / personSegmentationWithDepth，可关闭与 build 32 对比。未加 MLP/各向异性资产/现有特效。")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .fixedSize(horizontal: false, vertical: true)

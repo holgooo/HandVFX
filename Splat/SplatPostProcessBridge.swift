@@ -56,6 +56,12 @@ final class SplatPostProcessBridge: @unchecked Sendable {
         lock.unlock()
     }
 
+    func resetStats() {
+        lock.lock()
+        resetStatsLocked()
+        lock.unlock()
+    }
+
     func render(context: ARView.PostProcessContext) {
         lock.lock()
         let core = self.core

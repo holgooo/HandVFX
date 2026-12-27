@@ -28,6 +28,11 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
             }
         }
     }
+    @Published var heavyAREnabled = true {
+        didSet {
+            if oldValue != heavyAREnabled, didStart { restartARSession() }
+        }
+    }
     @Published private(set) var fps: Double = 0
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
@@ -36,6 +41,7 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
     @Published private(set) var resolutionText = "—"
     @Published private(set) var nativeResolutionText = "—"
     @Published private(set) var errorText: String?
+    @Published private(set) var sceneModeText = "—"
 
     private let bridge = SplatPostProcessBridge()
     private let device: MTLDevice?
@@ -76,10 +82,41 @@ final class SplatARLabController: NSObject, ObservableObject, ARSessionDelegate 
     func start() {
         guard !didStart else { return }
         didStart = true
+        restartARSession()
+    }
+
+    private func restartARSession() {
         let configuration = ARWorldTrackingConfiguration()
         configuration.planeDetection = [.horizontal]
         configuration.environmentTexturing = .automatic
         configuration.isLightEstimationEnabled = true
+        var features = ["水平平面"]
+        if heavyAREnabled {
+            arView.environment.sceneUnderstanding.options.insert(.occlusion)
+            arView.environment.sceneUnderstanding.options.insert(.collision)
+            if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+                configuration.sceneReconstruction = .meshWithClassification
+                features.append("网格")
+            }
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+                configuration.frameSemantics.insert(.sceneDepth)
+                features.append("深度")
+            }
+            if ARWorldTrackingConfiguration.supportsFrameSemantics(.personSegmentationWithDepth) {
+                configuration.frameSemantics.insert(.personSegmentationWithDepth)
+                features.append("人物分割")
+            }
+            features.append("遮挡")
+        } else {
+            arView.environment.sceneUnderstanding.options.remove(.occlusion)
+            arView.environment.sceneUnderstanding.options.remove(.collision)
+            features.append("无遮挡")
+        }
+        sceneModeText = features.joined(separator: "+")
+        bridge.resetStats()
+        fps = 0
+        gpuMilliseconds = 0
+        cpuMilliseconds = 0
         arView.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
     }
 
