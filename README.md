@@ -51,6 +51,8 @@
 
 > 2026-12-27 **build 30（真机探针结果与遥测修正）**：用户 build 29 真机截图/录屏（1206×2622）：20k 高斯 61.2 FPS / GPU 6.0ms / CPU提交0.1ms；50k 60.9 FPS / GPU 9.8ms / CPU0.1ms；100k GPU 33.4–45.4ms，显示的 FPS 28.6→44–45（其中 75.7/37.4 明显不自洽）。代码审查发现旧 FPS 是 draw 回调间隔的 EMA，当 GPU 慢于刷新时仍可能统计到排队提交，不代表实际呈现帧率。build 30 改为 **completion handler 统计每0.5s真实完成帧数**（实际完成帧率），并新增 **100% / 75% / 50% 渲染分辨率**分段控制（内部 drawable 缩放，再由 MTKView 呈现到屏幕），HUD 分别显示渲染分辨率与屏幕原生分辨率；切换高斯数或分辨率会重置统计，GPU 时间继续用 command buffer gpuStart/gpuEnd EMA。CI run #105 模拟器测试（含 Metal shader/MRT 测试）与 device SDK 编译通过；`TestFlight upload` run #30 发布 **1.0 (30)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**初步结论**：该机（型号未知）在简化探针下 20k/50k 可到屏幕60fps（GPU 6.0/9.8ms），100k 全分辨率 GPU 33–45ms 超过16.7ms帧预算，不能称60fps；还需要用户用 build 30 测100k在75%/50%分辨率下的真实完成帧率与热稳定，并最终测与 ARKit/Vision 叠加后的预算。
 
+> 2026-12-27 **build 30 真机复测（用户反馈）**：连续 3 分钟三档均未热降频——`100k @75%` 稳定 60fps / GPU 15ms / CPU 0.1–0.2ms；`100k @50%` 57–60fps / GPU 14.6–15.1ms / CPU 0.1–0.2ms；`50k @100%` 60fps / GPU 15ms / CPU 0.1–0.3ms。build 29 同机全原生 50k 曾为 60.9fps / GPU 9.8ms，说明 build 30 的完成帧率/GPU 计时统计更保守或队列语义不同，跨 build 的 GPU 绝对值不应直接比较；同一 build 内相对档位与用户观感（3分钟不降频、稳定60fps）才是结论依据。结论：**排序无关 OIT 的简化等向高斯探针在这台 iPhone 上，50k 全原生分辨率、100k 75%内部分辨率可稳定60fps且3分钟不热降；100k 50%反而只有57–60fps，不是更优档位**。15ms GPU 已用掉 16.7ms 帧预算约90%，尚未叠加 ARKit 相机、场景/平面、Vision 手部、ARView 及现有特效；因此这只是 splat 层的性能上限，不是 HandVFX AR 可流畅60fps的验收。下一步必须先做 ARKit+Vision+splat 叠加的预算测试，再考虑真实各向异性/MLP 资产。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
