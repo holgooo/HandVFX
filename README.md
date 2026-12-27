@@ -55,6 +55,8 @@
 
 > 2026-12-27 **build 31（ARKit + Vision + 3DGS 联合预算探针）**：新增 `SplatARLabController`、`SplatPostProcessBridge`、`SplatARLabView`，从 **设置 → 3DGS 实时渲染验证 → 打开 ARKit + Vision 联合探针** 进入。实际同时运行：`ARWorldTrackingConfiguration` + 水平平面检测 + environmentTexturing automatic + ARView 相机/场景 + Vision 手部检测（ARFrame.capturedImage，~30Hz 后台队列，仅检测存在/置信度）+ 3DGS 叠加；高斯在 **ARView.renderCallbacks.postProcess 的同一个 command buffer** 中渲染（两个 rgba16Float 附件累加颜色/权重与透射率，内部按100/75/50%分辨率渲染，再与 AR camera sourceColor 合成；相机相对物体位于前方3m）；HUD 的 **整帧 GPU ms、完成帧率、overlay CPU提交** 均包含/对应 ARView 整帧 command buffer，手部指示灯显示 Vision 状态；可切 5k/20k/50k/100k 与渲染分辨率。新增测试：overlay shader 编译函数存在、离屏 AR 背景保留+高斯覆盖有变化像素且角落背景不变。CI run #108 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #31 发布 **1.0 (31)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**该探针未启用 sceneReconstruction/遮挡、MLP、各向异性真实资产、现有二维特效或 AR 圣诞树手势，只测联合预算；真机结果待用户测试。**
 
+> 2026-12-27 **build 32（联合探针真机结果 + AR后处理格式修复）**：用户 build 31 截图（1206×2622）：`100k @75%` AR帧率60.1 / 整帧GPU13.4ms / overlay CPU0.06ms；`100k @50%` 60.0fps / GPU5.6ms / CPU0.10ms；`50k @100%` 59.9fps / GPU13.2ms / CPU0.06ms；可见手时手部置信度1.00，用户反馈手部识别稳定。说明 **ARKit+水平平面+ARView相机+Vision手部+sort-free高斯叠加** 在纯预算探针上可到60fps，100k@50%还有明显余量；但截图中相机背景/颜色呈红黑通道错乱，原因是 overlay pipeline 固定写 `.bgra8Unorm`，而 ARView postProcess 的 targetColorTexture 可能是 HDR/扩展范围格式（或设备需要 bgra8 兼容视图），release 下不报错但输出错色。build 32 改为 **按 targetColorTexture 实际 pixelFormat 动态缓存 overlay pipeline**；非 apple2 设备用 `makeTextureView(pixelFormat:.bgra8Unorm)` 兼容输出；同时保留内部渲染分辨率缩放。CI run #110 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #32 发布 **1.0 (32)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**待用户用 build 32 确认红黑错色消失且性能不退化**；场景网格/遮挡、MLP、真实各向异性资产与现有特效仍未加入该探针。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
