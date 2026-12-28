@@ -198,6 +198,8 @@ final class HollowPurpleStateMachine {
     private var sizeHistory: [(time: Double, size: Float)] = []
     private var usesFrontCamera = false
     private var awaitingHandReset = false
+    private var handAbsentSince: TimeInterval?
+    private static let handResetAbsentSeconds: TimeInterval = 0.45
     private var gatherAccumulator: Float = 0
     private var chargeAccumulator: Float = 0
     private(set) var particles: [HollowParticle] = []
@@ -234,6 +236,7 @@ final class HollowPurpleStateMachine {
         lastFirstSeenAt = time
         lastAnyHandSeenAt = time
         awaitingHandReset = false
+        handAbsentSince = nil
         firstHandKey = nil
         blueStartedAt = time
         redEnteredAt = nil
@@ -289,7 +292,15 @@ final class HollowPurpleStateMachine {
         resolvedAspect = max(0.2, aspect)
         usesFrontCamera = isFrontCamera
         let rawHands = makeHands(from: hands)
-        if hands.isEmpty { awaitingHandReset = false }
+        if hands.isEmpty {
+            if handAbsentSince == nil { handAbsentSince = now }
+            if let absentSince = handAbsentSince,
+               now - absentSince >= Self.handResetAbsentSeconds {
+                awaitingHandReset = false
+            }
+        } else {
+            handAbsentSince = nil
+        }
         if !hands.isEmpty { lastAnyHandSeenAt = now }
         if firstHandKey == nil, phase == .idle, !awaitingHandReset, let first = rawHands.first {
             // The first hand that enters owns the blue orb. It may be either the
@@ -365,6 +376,10 @@ final class HollowPurpleStateMachine {
         // instead of leaving a large residual purple cloud on screen.
         let isInHandPhase: Bool = phase != .idle
         if isInHandPhase, hands.isEmpty, now - lastAnyHandSeenAt > HollowPurpleConfig.outOfViewGrace {
+            // Cancellation is also a reset boundary: a brief/partial hand
+            // re-detection right after pulling away must not immediately start
+            // a fresh gather/charge at the centre of the screen.
+            awaitingHandReset = true
             pushReleaseSince = nil
             cancelGather(at: now)
             // An out-of-view stop should clear residual plasma too, not leave

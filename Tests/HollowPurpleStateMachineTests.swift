@@ -102,7 +102,9 @@ final class HollowPurpleStateMachineTests: XCTestCase {
         // effect after cooldown.
         feed(separated, 30)
         XCTAssertEqual(machine.phase, .idle)
-        feed([], 2)
+        // Must stay absent for a sustained reset window; a one-frame dropout
+        // or late false re-detection must not restart the effect.
+        feed([], 30)
         feed(both, 40)
         XCTAssertNotEqual(machine.phase, .idle, "A fresh hand appearance may start a new gather")
     }
