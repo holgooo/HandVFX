@@ -75,6 +75,8 @@
 
 > 2026-12-28 **build 38（自动取消也进入手离场锁，彻底阻断取消后的立即重触发）**：用户 build 37 反馈“释放后马上抽手，动画播到一半消失，随后屏幕中间又出现紫色扭曲”。原因是 build37 的 `awaitingHandReset` 只在正常 COOLDOWN 结束设置；手离场触发的 FLIGHT/IMPACT 自动取消直接 `cancelGather→idle` 未上锁，随后任何迟到/误检的手样本都可立刻从 idle 开始新 GATHER→CHARGE（表现为中心再次出现紫色扭曲）。修复：自动取消路径也设 `awaitingHandReset=true`；新增 `handAbsentSince`，只有 `hands.isEmpty` **连续保持 450ms** 才解除锁；任何非空手样本会重置该 450ms 计时。也就是每次效果结束（正常或强停）后必须把手完整移出镜头约半秒，再次出现一只新手才可启动新效果；期间即使 Vision 短暂误检手也不会重启。回归测试 `testHandMustLeaveAfterCooldownBeforeANewEffectCanStart` 把空手重置窗口改为30帧（0.6s）验证。CI run #126 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #38 发布 **1.0 (38)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**需用户真机确认“抽手后不再二次出现紫色扭曲”**。
 
+> 2026-12-28 **build 39（抽帧分析用户视频：加快离场判定 + 单手势方向固定向前上）**：对用户10.66s视频抽帧可见释放→IMPACT 时手仍部分留在画面中，之后手势下移成运动模糊的拳/指仍被 Vision 看到，直到约10.2s后手才基本离开，此时旧逻辑还需 `tracking age≤0.15` + `outOfViewGrace=0.15` 总共约0.3s才自动停，所以在用户看来紫色冲击仍持续很久；同时手部中心速度在单手掌心向镜头推动时呈径向/反向，`fire` 用它可把球甩向错误方向。build39：① `HollowPurpleConfig.outOfViewGrace` 0.15→0.08s；② `AppModel` 仅对原生HP把手部快照新鲜度从0.15→0.08s（脚本特效保持0.15）；③ `HollowPurpleStateMachine.fire` 对 **单手机制（前后摄都一样）** 固定朝屏幕上方消失点 `(0.5,0.16)` 飞行，不再用掌心中心径向表观速度（双手机制保留速度方向）；配合 build38 的取消即上锁 + 450ms连续空手才可重启。CI run #128 模拟器测试与 device 编译通过；`TestFlight upload` run #39 发布 **1.0 (39)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需用户实测**：若手完整离开镜头后仍超过约0.3s不消失，下一步应加手掌越界/靠边即停并开放HP调试日志；当前仅依据视频与代码路径推断，不是真机确认。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
