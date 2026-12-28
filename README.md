@@ -73,6 +73,8 @@
 
 > 2026-12-27 **build 37（阻止虚式·茈自动循环播放 / 需手离场重置）**：用户 build 36 截图仍见持续扭曲与紫色特效。除“无手>150ms取消所有非idle阶段”外，发现另一个根因：完整循环 COOLDOWN→IDLE 后，若同一只手/误检手仍在 `hands` 中，下一帧会立即重新 GATHER→CHARGE→RELEASE→IMPACT，表现为特效不停重播。新增 `awaitingHandReset` latch：COOLDOWN 结束进入 idle 时置 true，只有收到 `hands.isEmpty` 才清除；之后必须有新的一次手出现才允许重新 GATHER。自动取消（无手）路径天然清空 latch；`reset` 清空。新增回归测试 `testHandMustLeaveAfterCooldownBeforeANewEffectCanStart`：完整释放后手仍在时持续 idle，手离场后再出现才可重新开始。CI run #124 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #37 发布 **1.0 (37)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需真机确认彻底停止**；现在的UX是每次释放结束后需要把手移出镜头再重新举起才能启动下一次虚式·茈。
 
+> 2026-12-28 **build 38（自动取消也进入手离场锁，彻底阻断取消后的立即重触发）**：用户 build 37 反馈“释放后马上抽手，动画播到一半消失，随后屏幕中间又出现紫色扭曲”。原因是 build37 的 `awaitingHandReset` 只在正常 COOLDOWN 结束设置；手离场触发的 FLIGHT/IMPACT 自动取消直接 `cancelGather→idle` 未上锁，随后任何迟到/误检的手样本都可立刻从 idle 开始新 GATHER→CHARGE（表现为中心再次出现紫色扭曲）。修复：自动取消路径也设 `awaitingHandReset=true`；新增 `handAbsentSince`，只有 `hands.isEmpty` **连续保持 450ms** 才解除锁；任何非空手样本会重置该 450ms 计时。也就是每次效果结束（正常或强停）后必须把手完整移出镜头约半秒，再次出现一只新手才可启动新效果；期间即使 Vision 短暂误检手也不会重启。回归测试 `testHandMustLeaveAfterCooldownBeforeANewEffectCanStart` 把空手重置窗口改为30帧（0.6s）验证。CI run #126 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #38 发布 **1.0 (38)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**需用户真机确认“抽手后不再二次出现紫色扭曲”**。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
