@@ -42,7 +42,7 @@ enum HollowPurpleConfig {
     static let singlePushSustain: Double = 0.045
     static let singlePushSpeed: Float = 1.65
     static let singleLostCancel: Double = 2.0
-    static let outOfViewGrace: Double = 0.15
+    static let outOfViewGrace: Double = 0.08
     static let referenceWidth: Float = 1280
     static let maxParticles = 1500
     static let gatherBlue = SIMD4<Float>(70.0 / 255, 150.0 / 255, 1, 1)
@@ -709,11 +709,12 @@ final class HollowPurpleStateMachine {
             dy = (mid.y - prevMid.y) / resolvedAspect
         }
         let magnitude = hpLength(dx, dy)
-        if usesFrontCamera {
-            // In a mirrored front-camera preview, pushing a palm toward the lens
-            // expands it radially outward; using that velocity made the orb fly
-            // toward the viewer/lens. Front camera always fires into the scene
-            // (upward toward the portrait vanishing point), never radially out.
+        if usesFrontCamera || singleHandMode {
+            // A single-hand push toward the lens makes the palm and its centre
+            // expand radially in the preview. Using that apparent velocity made
+            // the orb fly sideways/back toward the viewer. A single-hand throw
+            // always goes up-forward into the scene, matching the reference
+            // gesture and working identically for front and back cameras.
             dx = 0.5 - mid.x
             dy = (0.16 - mid.y) / resolvedAspect
             let m = max(0.15, hpLength(dx, dy))

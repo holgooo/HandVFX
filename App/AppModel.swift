@@ -425,7 +425,10 @@ final class AppModel: ObservableObject {
         let output: CVPixelBuffer?
         if isNativeHollowActive {
             applyHollowVisualParams()
-            let hands = age <= 0.15 ? latestTracking.hands : []
+            // Native Hollow Purple should stop quickly when the physical hand
+            // is pulled away; do not keep stale Vision hand samples alive for
+            // 150ms. Script effects keep their original 150ms tracking grace.
+            let hands = age <= 0.08 ? latestTracking.hands : []
             let nativeStart = DispatchTime.now().uptimeNanoseconds
             let nativeState = hollowStateMachine.update(
                 hands: hands, at: time, aspect: aspect, isFrontCamera: facing == .front
