@@ -201,6 +201,7 @@ final class HollowPurpleStateMachine {
     private var awaitingHandReset = false
     private var reopenNeedsOpenHand = false
     private var handAbsentSince: TimeInterval?
+    private var postReleasePinchLostSince: TimeInterval?
     private static let handResetAbsentSeconds: TimeInterval = 0.45
     private var gatherAccumulator: Float = 0
     private var chargeAccumulator: Float = 0
@@ -241,6 +242,7 @@ final class HollowPurpleStateMachine {
         awaitingHandReset = false
         reopenNeedsOpenHand = false
         handAbsentSince = nil
+        postReleasePinchLostSince = nil
         firstHandKey = nil
         blueStartedAt = time
         redEnteredAt = nil
@@ -249,6 +251,11 @@ final class HollowPurpleStateMachine {
         blueGrowth = 0
         redGrowth = 0
         convergenceProgress = 0
+        impactStrength = 0
+        releaseCharge = 0
+        flash = 0
+        shake = 0
+        postReleasePinchLostSince = nil
         chargeStartTipDistance = 0
         lastOrbMid = SIMD2<Float>(0.5, 0.5)
         impactCenter = SIMD2<Float>(0.5, 0.5)
@@ -434,6 +441,30 @@ final class HollowPurpleStateMachine {
         let shouldRelease = tipDistance > releaseDistance ||
             speed > HollowPurpleConfig.pushSpeed || growth > HollowPurpleConfig.palmGrowth
         let lostCancelDuration = singleHandMode ? HollowPurpleConfig.singleLostCancel : HollowPurpleConfig.lostCancel
+
+        // After a single-hand shot, keeping the thumb/index pinch is the
+        // "hold the spell" signal. If the user opens the fingers or the hand
+        // is no longer fully tracked for ~100ms, abort flight/impact/cooldown
+        // even if Vision keeps a blurry partial hand around.
+        if singleHandMode, phase == .flight || phase == .impact || phase == .cooldown {
+            let pinchingStillHeld = bothValid && tipDistance <= gatherExitUse
+            if pinchingStillHeld {
+                postReleasePinchLostSince = nil
+            } else {
+                if postReleasePinchLostSince == nil { postReleasePinchLostSince = now }
+                if let lostSince = postReleasePinchLostSince, now - lostSince >= 0.10 {
+                    awaitingHandReset = true
+                    reopenNeedsOpenHand = true
+                    pushReleaseSince = nil
+                    cancelGather(at: now)
+                    particles.removeAll(keepingCapacity: true)
+                    flash = 0
+                    shake = 0
+                }
+            }
+        } else {
+            postReleasePinchLostSince = nil
+        }
 
         switch phase {
         case .idle:
@@ -726,6 +757,7 @@ final class HollowPurpleStateMachine {
 
     private func fire(at now: Double, directionSpeed: Float, mid: SIMD2<Float>) {
         releaseStartedAt = now
+        postReleasePinchLostSince = nil
         phase = .release
         phaseStartedAt = now
         releaseCharge = lastCharge
@@ -889,8 +921,14 @@ final class HollowPurpleStateMachine {
         // Throwing away from the camera makes the orb recede: its apparent
         // radius shrinks monotonically along the flight instead of zooming out.
         let radiusPx = r0 * (1 - HollowPurpleConfig.flightShrink * k)
-        let releaseAge = Float(max(0, now - releaseStartedAt))
-        let impactAge = phase == .impact || phase == .cooldown ? Float(max(0, now - impactStartedAt)) : 0
+        let releaseActive = phase == .release || phase == .flight || phase == .impact || phase == .cooldown
+        let releaseAge: Float = releaseActive ? Float(max(0, now - releaseStartedAt)) : -1
+        // Negative age disables the impact/residual shader branch entirely.
+        // Leaving it at 0 in idle made the shader draw the IMPACT branch at
+        // age zero forever after the first shot whenever impactStrength was
+        // still non-zero.
+        let impactAge: Float = (phase == .impact || phase == .cooldown)
+            ? Float(max(0, now - impactStartedAt)) : -1
         return HollowPurpleRenderState(
             phase: phase, time: Float(now), dt: Float(dt), aspect: resolvedAspect,
             leftPalm: left.palm, rightPalm: right.palm, leftTip: left.tip, rightTip: right.tip,
