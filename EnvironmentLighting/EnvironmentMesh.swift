@@ -37,7 +37,6 @@ struct EnvironmentMesh {
                 normals.append(simd_normalize(SIMD3<Float>(normal4.x, normal4.y, normal4.z) + SIMD3(0, 0.0001, 0)))
             }
             let faceBase = geometry.faces.buffer.contents()
-                .advanced(by: geometry.faces.offset)
                 .assumingMemoryBound(to: UInt32.self)
             let facesToAdd = min(faceCount, triangleBudget)
             for face in 0..<facesToAdd {
