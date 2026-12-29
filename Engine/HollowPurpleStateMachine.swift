@@ -165,6 +165,7 @@ final class HollowPurpleStateMachine {
     private var lastBothHandsAt: Double = 0
     private var lastFirstSeenAt: Double = 0
     private var lastAnyHandSeenAt: Double = 0
+    private var lastCenteredHandSeenAt: Double = 0
     private var firstHandKey: String?
     private var blueStartedAt: Double = 0
     private var redEnteredAt: Double?
@@ -235,6 +236,7 @@ final class HollowPurpleStateMachine {
         lastBothHandsAt = time
         lastFirstSeenAt = time
         lastAnyHandSeenAt = time
+        lastCenteredHandSeenAt = time
         awaitingHandReset = false
         handAbsentSince = nil
         firstHandKey = nil
@@ -324,6 +326,19 @@ final class HollowPurpleStateMachine {
         let firstRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key == firstHandKey })
         let secondRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key != firstHandKey })
         if firstRaw != nil { lastFirstSeenAt = now }
+        if let firstRaw {
+            // The primary hand only counts as "in frame" while its palm is
+            // meaningfully inside the viewport. Vision can keep reporting a
+            // blurry hand for many frames after the user has thrown it out;
+            // treating edge-clamped palms as gone makes the effect stop at
+            // the gesture's exit instead of waiting for Vision to lose it.
+            let palm = firstRaw.hand.palm
+            let margin: Float = 0.055
+            if palm.x >= margin, palm.x <= 1 - margin,
+               palm.y >= margin, palm.y <= 1 - margin {
+                lastCenteredHandSeenAt = now
+            }
+        }
         if let firstRaw { leftTarget = filter(firstRaw.hand, filter: &leftFilter, time: now) }
         else { leftFilter = Self.makeFilter(); leftTarget = nil }
         if let secondRaw { rightTarget = filter(secondRaw.hand, filter: &rightFilter, time: now) }
@@ -375,7 +390,7 @@ final class HollowPurpleStateMachine {
         // leaves the camera, stop the whole effect after a short tracking grace
         // instead of leaving a large residual purple cloud on screen.
         let isInHandPhase: Bool = phase != .idle
-        if isInHandPhase, hands.isEmpty, now - lastAnyHandSeenAt > HollowPurpleConfig.outOfViewGrace {
+        if isInHandPhase, now - lastCenteredHandSeenAt > HollowPurpleConfig.outOfViewGrace {
             // Cancellation is also a reset boundary: a brief/partial hand
             // re-detection right after pulling away must not immediately start
             // a fresh gather/charge at the centre of the screen.
