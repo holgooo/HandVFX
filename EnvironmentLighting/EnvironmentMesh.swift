@@ -45,9 +45,10 @@ struct EnvironmentMesh {
             let faceBase = geometry.faces.buffer.contents()
                 .assumingMemoryBound(to: UInt32.self)
             let classification = geometry.classification
-            let classStride = classification.bytesPerIndex
-            let classCount = classification.count
-            let classBase = classification.buffer.contents()
+            let classStride = classification?.stride ?? 0
+            let classCount = classification?.count ?? 0
+            let classBase = classification?.buffer.contents()
+                .advanced(by: classification?.offset ?? 0)
             let facesToAdd = min(faceCount, triangleBudget)
             for face in 0..<facesToAdd {
                 let i = face * 3
@@ -59,7 +60,7 @@ struct EnvironmentMesh {
                 let b = Int(base) + lb
                 let c = Int(base) + lc
                 indices.append(contentsOf: [UInt32(a), UInt32(b), UInt32(c)])
-                if classStride > 0, face < classCount {
+                if let classBase, classStride > 0, face < classCount {
                     let raw = Int(classBase
                         .advanced(by: face * classStride)
                         .assumingMemoryBound(to: UInt8.self)
@@ -86,22 +87,16 @@ struct EnvironmentMesh {
         switch classification {
         case .table:
             return SIMD2<Float>(0.27, 0.045)
-        case .cabinet:
-            return SIMD2<Float>(0.34, 0.045)
         case .floor:
             return SIMD2<Float>(0.44, 0.04)
         case .seat:
             return SIMD2<Float>(0.62, 0.04)
-        case .window, .screen, .tv:
+        case .window:
             return SIMD2<Float>(0.09, 0.06)
-        case .appliance:
-            return SIMD2<Float>(0.22, 0.14)
         case .wall, .ceiling:
             return SIMD2<Float>(0.88, 0.035)
         case .door:
             return SIMD2<Float>(0.55, 0.04)
-        case .bed:
-            return SIMD2<Float>(0.85, 0.03)
         case .none:
             return defaultMaterial
         @unknown default:
