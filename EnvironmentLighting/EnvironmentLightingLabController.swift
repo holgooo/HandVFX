@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import Metal
 import QuartzCore
 import simd
@@ -16,6 +17,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
     @Published private(set) var errorText: String?
+    /// 0 = normal lighting, 1 = depth G-buffer, 2 = normal G-buffer.
+    @Published var gbufferDebugMode: Int = 0
     @Published var orbDistance: Double = 0.85 {
         didSet {
             if oldValue != orbDistance, isLightDemoActive {
@@ -169,22 +172,34 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         let cameraPosition = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
         let bounds = arView.bounds.size
         guard bounds.width > 1, bounds.height > 1 else { return }
+        // `camera.transform` uses the camera sensor's native orientation. Use
+        // ARKit's oriented view matrix (it includes the sensor -> screen
+        // rotation) instead of `inverse(camera.transform)`; otherwise the
+        // mesh G-buffer is rotated 90 degrees in portrait and misaligned in
+        // landscape.
+        let orientation = currentInterfaceOrientation()
+        let viewMatrix = frame.camera.viewMatrix(for: orientation)
         let projection = frame.camera.projectionMatrix(
-            for: .portrait, viewportSize: bounds, zNear: 0.01, zFar: 50
+            for: orientation, viewportSize: bounds, zNear: 0.01, zFar: 50
         )
-        let viewProjection = projection * simd_inverse(camera)
+        let viewProjection = projection * viewMatrix
         latestProjectionX = projection.columns.0.x
         latestProjectionY = projection.columns.1.y
-        let orbWorld4 = camera * SIMD4<Float>(
+        // Orb position is authored in oriented view space (x right, y up,
+        // -z forward), so convert it to world space with the same oriented
+        // view matrix used for the G-buffer.
+        let cameraToWorld = simd_inverse(viewMatrix)
+        let orbWorld4 = cameraToWorld * SIMD4<Float>(
             orbCameraPosition.x, orbCameraPosition.y, orbCameraPosition.z, 1
         )
         let orb = SIMD3<Float>(orbWorld4.x, orbWorld4.y, orbWorld4.z)
         let uniforms = EnvironmentLightUniforms(
             viewProjection: viewProjection,
+            viewMatrix: viewMatrix,
             cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
             orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.12),
             orbColorIntensity: SIMD4<Float>(0.68, 0.42, 1.0, 1.9),
-            params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, 0)
+            params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, Float(gbufferDebugMode))
         )
         bridge.update(uniforms)
         if now - lastPublish >= 0.5 {
@@ -226,5 +241,14 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     func resetOrbToCenter() {
         dragStartPosition = nil
         orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
+    }
+
+    private func currentInterfaceOrientation() -> UIInterfaceOrientation {
+        if let scene = arView.window?.windowScene {
+            return scene.interfaceOrientation
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        return scene?.interfaceOrientation ?? .portrait
     }
 }

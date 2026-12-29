@@ -100,6 +100,18 @@ struct EnvironmentLightingLabView: View {
                         .tint(.purple)
                 }
                 HStack(spacing: 8) {
+                    Text("G-buffer 检查")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.82))
+                    Picker("G-buffer 检查", selection: $controller.gbufferDebugMode) {
+                        Text("正常").tag(0)
+                        Text("深度").tag(1)
+                        Text("法线").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .tint(.purple)
+                }
+                HStack(spacing: 8) {
                     Button("光球回到屏幕中央") { controller.resetOrbToCenter() }
                         .buttonStyle(.bordered)
                     Button("重新扫描环境") { controller.restartScan() }

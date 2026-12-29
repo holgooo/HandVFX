@@ -7,10 +7,14 @@ import simd
 
 struct EnvironmentLightUniforms {
     var viewProjection: simd_float4x4
+    /// ARKit's camera view matrix for the current display orientation. Unlike
+    /// `inverse(camera.transform)` this includes the camera-sensor -> screen
+    /// rotation (90 degrees in portrait), which keeps the G-buffer upright.
+    var viewMatrix: simd_float4x4
     var cameraPosition: SIMD4<Float>
     var orbPositionRadius: SIMD4<Float>
     var orbColorIntensity: SIMD4<Float>
-    var params: SIMD4<Float> // x active, y projection xx, z projection yy
+    var params: SIMD4<Float> // x active, y projection xx, z projection yy, w debug mode (0 off, 1 depth, 2 normal)
 }
 
 struct EnvironmentLightingMeshBuffers {
@@ -26,6 +30,7 @@ enum EnvironmentLightShaderSource {
     using namespace metal;
     struct EnvUniforms {
         float4x4 viewProjection;
+        float4x4 viewMatrix;
         float4 cameraPosition;
         float4 orbPositionRadius;
         float4 orbColorIntensity;
@@ -88,6 +93,22 @@ enum EnvironmentLightShaderSource {
         float intensity = u.orbColorIntensity.w;
         float3 result = source;
 
+        // Optional G-buffer visualisation for verifying orientation/coverage.
+        // 1 = view-space depth (near white, far dark), 2 = world normal.
+        float debugMode = u.params.w;
+        if (debugMode > 0.5) {
+            if (positionData.w > 0.5) {
+                if (debugMode < 1.5) {
+                    float viewDepth = -(u.viewMatrix * float4(positionData.xyz, 1.0)).z;
+                    float d = saturate(1.0 - (viewDepth - 0.2) / 4.8);
+                    return half4(half3(d), 1.0h);
+                }
+                float3 debugNormal = normalize(normalData.xyz + float3(0.0001));
+                return half4(half3(debugNormal * 0.5 + 0.5), 1.0h);
+            }
+            return half4(0.0h, 0.0h, 0.0h, 1.0h);
+        }
+
         // Point-light diffuse on scanned surfaces. Live camera pixels are an
         // approximate albedo (no material scan yet). The distance term is
         // clamped for stability; the contact term is a cheap self-shadow of
@@ -112,8 +133,8 @@ enum EnvironmentLightShaderSource {
         if (orbVisible) {
             float4 occluder = gPosition.sample(envLinear, clamp(orbUv, float2(0.001), float2(0.999)));
             if (occluder.w > 0.5) {
-                float sceneDistance = length(occluder.xyz - u.cameraPosition.xyz);
-                if (sceneDistance < orbDepth - 0.035) { orbVisible = false; }
+                float occluderViewDepth = -(u.viewMatrix * float4(occluder.xyz, 1.0)).z;
+                if (occluderViewDepth > 0.0 && occluderViewDepth < orbDepth - 0.035) { orbVisible = false; }
             }
         }
         if (orbVisible) {
@@ -269,6 +290,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
     private var mesh: EnvironmentLightingMeshBuffers?
     private var uniforms = EnvironmentLightUniforms(
         viewProjection: matrix_identity_float4x4,
+        viewMatrix: matrix_identity_float4x4,
         cameraPosition: .zero, orbPositionRadius: .zero,
         orbColorIntensity: .zero, params: .zero
     )
