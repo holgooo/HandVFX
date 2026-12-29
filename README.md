@@ -81,6 +81,8 @@
 
 > 2026-12-29 **build 41（阻止效果结束后自动重触发 + GPU叠加失败兜底）**：user build40 反馈爆炸后约1秒又出现扭曲闪电且不跟随手。两条可能路径同时封堵：① **单手重启必须重新张开手**：`reopenNeedsOpenHand` 在每次 COOLDOWN结束或自动取消时置真；即使450ms空手锁解除，重新出现的手若仍为捏合/半握/不完整（index-thumb tip间距 ≤ max(0.12, 手尺度×1.25) 或拇指不可用），`IDLE` 不启动新 GATHER；必须先呈明显张开手掌，再捏合；双腿/legacy dual mode不受此gating影响。首次启动前不要求（reopenNeedsOpenHand默认false）。② **Metal overlay失败兜底**：`HollowPurpleRenderer.render` 若 commandBuffer 状态不是 `.completed`（例如高斯 overlay pass 在设备上验证失败），立即置空 splatCore/splatBurstBuffer/overlayInputTexture 并递归重绘一次不含高斯层的原版虚式·茈，避免预览冻结在最后一帧闪电/冲击画面。build40 的掌心中央安全区（5.5%边距、80ms）和 build39 的向前上方向仍保留。CI run #132 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #41 发布 **1.0 (41)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍待真机验证**；若再出现，请进 设置→诊断日志 复制，以确认是状态重触发还是原生GPU帧冻结；已加两道保险。
 
+> 2026-12-29 **build 42（诊断日志确认：根因是 idle 时残留 IMPACT uniform 仍触发 shader）**：用户日志显示 12:11:51.409 impact →52.242 cooldown →53.272 idle，之后无任何新 GATHER/CHARGE；但屏幕仍有扭曲闪电。代码审查发现 `HollowPurpleRenderState` 在 idle 时 `impactAge` 被设为 `0`，`impactStrength` 未在 `enterIdle` 清零，`makeUniforms` 仍把它写入 `u.gather.w` 和 `u.feedback.z`；shader 的 IMPACT 分支条件是 `impactAge>=0 && impactAge<1.35`，所以在 idle 以 age=0 **永远重绘整段 impact**（轨迹/闪电/裂纹），与手/手势无关。同样 `releaseAge` 在 idle 可能返回0触发 release shockwave。修复：snapshot 在非 release/flight/impact/cooldown 时把 `releaseAge=-1`，非 impact/cooldown 时把 `impactAge=-1`；`enterIdle` 清零 `impactStrength/releaseCharge/flash/shake`；`makeUniforms` 仅在 impact/cooldown 时向 `u.gather.w` 写 impactStrength、写 `u.feedback.z=impactAge`（否则 -1 或0）。同时单手释放后若保持捏合丢失（含拇指缺失/松开）超过100ms，flight/impact/cooldown 也取消并进入上锁。CI run #134 模拟器测试与 device编译通过。**TestFlight run #42 已 dispatch，但截至本轮结束仍处于 queued（GitHub macOS runner 排队），尚未确认上传/内部组可用**；用户安装后应看到 idle 后不再有闪电/扭曲残影。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
