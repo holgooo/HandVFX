@@ -269,7 +269,20 @@ final class HollowPurpleRenderer: @unchecked Sendable {
 
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
-        guard commandBuffer.status == .completed else { return nil }
+        guard commandBuffer.status == .completed else {
+            // If the optional Gaussian overlay command buffer failed, disable
+            // it for this renderer and immediately render the original native
+            // effect again instead of leaving the preview frozen on the last
+            // lightning/impact frame.
+            if splatCore != nil || splatBurstBuffer != nil {
+                splatCore = nil
+                splatBurstBuffer = nil
+                overlayInputTexture = nil
+                overlayInputSize = (0, 0)
+                return render(camera: camera, width: width, height: height, state: state)
+            }
+            return nil
+        }
         _ = cameraMapped
         return Output(pixelBuffer: output, texture: outputMapped.0, cvTexture: outputMapped.1)
     }

@@ -199,6 +199,7 @@ final class HollowPurpleStateMachine {
     private var sizeHistory: [(time: Double, size: Float)] = []
     private var usesFrontCamera = false
     private var awaitingHandReset = false
+    private var reopenNeedsOpenHand = false
     private var handAbsentSince: TimeInterval?
     private static let handResetAbsentSeconds: TimeInterval = 0.45
     private var gatherAccumulator: Float = 0
@@ -238,6 +239,7 @@ final class HollowPurpleStateMachine {
         lastAnyHandSeenAt = time
         lastCenteredHandSeenAt = time
         awaitingHandReset = false
+        reopenNeedsOpenHand = false
         handAbsentSince = nil
         firstHandKey = nil
         blueStartedAt = time
@@ -304,7 +306,18 @@ final class HollowPurpleStateMachine {
             handAbsentSince = nil
         }
         if !hands.isEmpty { lastAnyHandSeenAt = now }
-        if firstHandKey == nil, phase == .idle, !awaitingHandReset, let first = rawHands.first {
+        var rearmOpenEnough = true
+        if reopenNeedsOpenHand, singleHandMode {
+            if rawHands.count >= 2 {
+                let a = rawHands[0].hand.tip
+                let b = rawHands[1].hand.tip
+                let tipGap = hpLength(a.x - b.x, (a.y - b.y) / resolvedAspect)
+                rearmOpenEnough = tipGap > max(0.12, rawHands[0].hand.size * 1.25)
+            } else {
+                rearmOpenEnough = false
+            }
+        }
+        if firstHandKey == nil, phase == .idle, !awaitingHandReset, rearmOpenEnough, let first = rawHands.first {
             // The first hand that enters owns the blue orb. It may be either the
             // physical left or right hand; internal slot "left" means first.
             firstHandKey = first.key
@@ -322,6 +335,7 @@ final class HollowPurpleStateMachine {
             gatherElapsed = 0
             chargeElapsed = 0
             lastCharge = 0
+            reopenNeedsOpenHand = false
         }
         let firstRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key == firstHandKey })
         let secondRaw = firstHandKey == nil ? nil : rawHands.first(where: { $0.key != firstHandKey })
@@ -395,6 +409,7 @@ final class HollowPurpleStateMachine {
             // re-detection right after pulling away must not immediately start
             // a fresh gather/charge at the centre of the screen.
             awaitingHandReset = true
+            reopenNeedsOpenHand = true
             pushReleaseSince = nil
             cancelGather(at: now)
             // An out-of-view stop should clear residual plasma too, not leave
@@ -568,6 +583,7 @@ final class HollowPurpleStateMachine {
                 // detected. Otherwise a false-positive / lingering hand keeps
                 // replaying IMPACT forever and looks like a persistent effect.
                 awaitingHandReset = true
+                reopenNeedsOpenHand = true
                 enterIdle(at: now)
             }
         }
