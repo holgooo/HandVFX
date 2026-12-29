@@ -79,6 +79,8 @@
 
 > 2026-12-29 **build 40（手掌离开安全取景区域即取消，不再等 Vision 丢手）**：用户 build39 截图仍有残留；结合视频可见手移向画面下方后，Vision 仍会把部分手指/拳当手返回，因此只依赖 `hands.isEmpty` 会延迟或永不取消。新增 `lastCenteredHandSeenAt`：主手只有掌心位于视口内缩 `5.5%` 的安全区域才刷新计时，否则视为离场；所有非 idle 阶段在该时间超过 `outOfViewGrace=0.08s` 时自动取消，**即使 hands 数组仍非空（边缘残手/模糊手指）也会停**。自动取消设置 `awaitingHandReset=true` + 清粒子/闪白/震动/impact/cooldown 覆盖；由于边缘残手仍是 hands 非空，450ms连续空手锁也不会解除 → 特效无法在边缘残手存在时重新开始。build39 的单手固定向前上飞行方向与80ms手部新鲜度保持不变。CI run #130 模拟器测试与 device 编译通过；`TestFlight upload` run #40 发布 **1.0 (40)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍需真机确认**：手移向边缘后应在约80–160ms内停止；若掌心留在中央安全区（>5.5%边距）且仍能驱动手势，效果不会因“仅靠近边缘”被误停。**
 
+> 2026-12-29 **build 41（阻止效果结束后自动重触发 + GPU叠加失败兜底）**：user build40 反馈爆炸后约1秒又出现扭曲闪电且不跟随手。两条可能路径同时封堵：① **单手重启必须重新张开手**：`reopenNeedsOpenHand` 在每次 COOLDOWN结束或自动取消时置真；即使450ms空手锁解除，重新出现的手若仍为捏合/半握/不完整（index-thumb tip间距 ≤ max(0.12, 手尺度×1.25) 或拇指不可用），`IDLE` 不启动新 GATHER；必须先呈明显张开手掌，再捏合；双腿/legacy dual mode不受此gating影响。首次启动前不要求（reopenNeedsOpenHand默认false）。② **Metal overlay失败兜底**：`HollowPurpleRenderer.render` 若 commandBuffer 状态不是 `.completed`（例如高斯 overlay pass 在设备上验证失败），立即置空 splatCore/splatBurstBuffer/overlayInputTexture 并递归重绘一次不含高斯层的原版虚式·茈，避免预览冻结在最后一帧闪电/冲击画面。build40 的掌心中央安全区（5.5%边距、80ms）和 build39 的向前上方向仍保留。CI run #132 模拟器测试与 device SDK 编译通过；`TestFlight upload` run #41 发布 **1.0 (41)**（`VALID`、`IN_BETA_TESTING`）并加入内部组。**仍待真机验证**；若再出现，请进 设置→诊断日志 复制，以确认是状态重触发还是原生GPU帧冻结；已加两道保险。
+
 ## 1. 当前实现范围
 
 ### 已实现（源码层）
