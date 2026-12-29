@@ -15,11 +15,14 @@ struct EnvironmentLightUniforms {
     var orbPositionRadius: SIMD4<Float>
     var orbColorIntensity: SIMD4<Float>
     var params: SIMD4<Float> // x active, y projection xx, z projection yy, w debug mode (0 off, 1 depth, 2 normal)
+    var lightingParams: SIMD4<Float> // x reflections on, y roughness scale, z reflection strength, w unused
 }
 
 struct EnvironmentLightingMeshBuffers {
     let positions: MTLBuffer
     let normals: MTLBuffer
+    /// float2 per vertex: x = roughness, y = F0.
+    let materials: MTLBuffer
     let indices: MTLBuffer
     let indexCount: Int
 }
@@ -35,33 +38,39 @@ enum EnvironmentLightShaderSource {
         float4 orbPositionRadius;
         float4 orbColorIntensity;
         float4 params;
+        float4 lightingParams;
     };
     struct EnvMeshOut {
         float4 position [[position]];
         float3 worldNormal;
         float3 worldPosition;
+        float2 material;
     };
     struct EnvGBufferOut {
         float4 normal [[color(0)]];
         float4 position [[color(1)]];
+        float4 material [[color(2)]];
     };
     vertex EnvMeshOut env_mesh_vertex(
         uint vid [[vertex_id]],
         const device float3* positions [[buffer(0)]],
         const device float3* normals [[buffer(1)]],
-        constant EnvUniforms& u [[buffer(2)]]
+        const device float2* materials [[buffer(2)]],
+        constant EnvUniforms& u [[buffer(3)]]
     ) {
         float3 p = positions[vid];
         EnvMeshOut out;
         out.position = u.viewProjection * float4(p, 1.0);
         out.worldNormal = normals[vid];
         out.worldPosition = p;
+        out.material = materials[vid];
         return out;
     }
     fragment EnvGBufferOut env_mesh_fragment(EnvMeshOut in [[stage_in]]) {
         EnvGBufferOut out;
         out.normal = float4(normalize(in.worldNormal + float3(0.0001)), 1.0);
         out.position = float4(in.worldPosition, 1.0);
+        out.material = float4(in.material, 0.0, 1.0);
         return out;
     }
     struct EnvFullscreenOut {
@@ -76,17 +85,98 @@ enum EnvironmentLightShaderSource {
         return out;
     }
     constexpr sampler envLinear(coord::normalized, address::clamp_to_edge, filter::linear);
+    static inline float env_view_depth(float4x4 viewMatrix, float3 worldPos) {
+        return -(viewMatrix * float4(worldPos, 1.0)).z;
+    }
+
+    // Screen-space shadow of the frozen scan mesh: march from the shaded
+    // surface toward the orb and compare each projected sample with the
+    // G-buffer depth. Returns 0 when room geometry blocks the light.
+    static float env_light_visibility(
+        float3 P, float3 lightPos, float4x4 viewProjection, float4x4 viewMatrix,
+        texture2d<float> gPosition, sampler s
+    ) {
+        float4 lightClip = viewProjection * float4(lightPos, 1.0);
+        if (lightClip.w <= 0.05) { return 1.0; }
+        float3 lightNdc = lightClip.xyz / lightClip.w;
+        if (abs(lightNdc.x) > 1.15 || abs(lightNdc.y) > 1.15) { return 1.0; }
+        const int steps = 8;
+        for (int i = 1; i < steps; i++) {
+            float t = float(i) / float(steps);
+            float3 samplePos = mix(P, lightPos, t);
+            float4 clip = viewProjection * float4(samplePos, 1.0);
+            if (clip.w <= 0.02) { continue; }
+            float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { continue; }
+            float4 occ = gPosition.sample(s, uv);
+            if (occ.w > 0.5) {
+                float occDepth = env_view_depth(viewMatrix, occ.xyz);
+                float bias = max(0.03, clip.w * 0.02);
+                if (occDepth > 0.0 && occDepth < clip.w - bias) { return 0.0; }
+            }
+        }
+        return 1.0;
+    }
+
+    // Screen-space reflection of the live camera image. Returns black on a
+    // miss; the caller adds the analytic orb mirror and Fresnel weight.
+    static float3 env_ssr(
+        float3 P, float3 R, float3 N, float4x4 viewProjection, float4x4 viewMatrix,
+        texture2d<float> gPosition, texture2d<float> sourceColor, sampler s
+    ) {
+        float t = 0.06;
+        const int steps = 12;
+        for (int i = 0; i < steps; i++) {
+            float3 q = P + R * t + N * 0.015;
+            float4 clip = viewProjection * float4(q, 1.0);
+            if (clip.w <= 0.02) { break; }
+            float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { break; }
+            float4 occ = gPosition.sample(s, uv);
+            if (occ.w > 0.5) {
+                float occDepth = env_view_depth(viewMatrix, occ.xyz);
+                float diff = occDepth - clip.w;
+                if (diff > 0.0 && diff < max(0.05, clip.w * 0.03)) {
+                    return saturate(sourceColor.sample(s, uv).rgb);
+                }
+                if (diff < 0.0) { break; }
+            }
+            t += 0.10 * (1.0 + float(i) * 0.32);
+        }
+        return float3(0.0);
+    }
+
+    // Analytic mirror image of the emissive orb: intersect the reflection ray
+    // with the orb sphere. The orb is not part of the mesh G-buffer, so this
+    // is what lets a glossy table show a purple glint of the light ball.
+    static float3 env_orb_reflection(
+        float3 P, float3 R, float3 orb, float orbRadius, float3 orbColor, float intensity
+    ) {
+        float3 oc = P - orb;
+        float b = dot(oc, R);
+        float c = dot(oc, oc) - orbRadius * orbRadius;
+        float disc = b * b - c;
+        if (disc <= 0.0) { return float3(0.0); }
+        float tHit = -b - sqrt(disc);
+        if (tHit <= 0.02) { return float3(0.0); }
+        float3 hitN = normalize(P + R * tHit - orb);
+        float facing = saturate(dot(-R, hitN));
+        return orbColor * (intensity * (0.25 + 1.35 * facing) * 0.6);
+    }
+
     fragment half4 env_shade_fragment(
         EnvFullscreenOut in [[stage_in]],
         texture2d<float> sourceColor [[texture(0)]],
         texture2d<float> gNormal [[texture(1)]],
         texture2d<float> gPosition [[texture(2)]],
+        texture2d<float> gMaterial [[texture(3)]],
         constant EnvUniforms& u [[buffer(1)]]
     ) {
         float2 uv = clamp(in.uv, float2(0.001), float2(0.999));
         float3 source = sourceColor.sample(envLinear, uv).rgb;
         float4 normalData = gNormal.sample(envLinear, uv);
         float4 positionData = gPosition.sample(envLinear, uv);
+        float4 materialData = gMaterial.sample(envLinear, uv);
         float3 orb = u.orbPositionRadius.xyz;
         float orbRadius = u.orbPositionRadius.w;
         float3 orbColor = u.orbColorIntensity.rgb;
@@ -94,7 +184,8 @@ enum EnvironmentLightShaderSource {
         float3 result = source;
 
         // Optional G-buffer visualisation for verifying orientation/coverage.
-        // 1 = view-space depth (near white, far dark), 2 = world normal.
+        // 1 = view-space depth (near white, far dark), 2 = world normal,
+        // 3 = gloss (1 - roughness, bright = smooth).
         float debugMode = u.params.w;
         if (debugMode > 0.5) {
             if (positionData.w > 0.5) {
@@ -103,11 +194,19 @@ enum EnvironmentLightShaderSource {
                     float d = saturate(1.0 - (viewDepth - 0.2) / 4.8);
                     return half4(half3(d), 1.0h);
                 }
-                float3 debugNormal = normalize(normalData.xyz + float3(0.0001));
-                return half4(half3(debugNormal * 0.5 + 0.5), 1.0h);
+                if (debugMode < 2.5) {
+                    float3 debugNormal = normalize(normalData.xyz + float3(0.0001));
+                    return half4(half3(debugNormal * 0.5 + 0.5), 1.0h);
+                }
+                float gloss = 1.0 - clamp(materialData.x, 0.0, 1.0);
+                return half4(half3(gloss), 1.0h);
             }
             return half4(0.0h, 0.0h, 0.0h, 1.0h);
         }
+
+        float reflectionsEnabled = step(0.5, u.lightingParams.x);
+        float roughnessScale = u.lightingParams.y;
+        float reflectionStrength = u.lightingParams.z;
 
         // Point-light diffuse on scanned surfaces. Live camera pixels are an
         // approximate albedo (no material scan yet). The distance term is
@@ -118,11 +217,51 @@ enum EnvironmentLightShaderSource {
             float3 N = normalize(normalData.xyz + float3(0.0001));
             float3 L = orb - P;
             float dist = length(L);
-            float NdotL = max(dot(N, L / max(dist, 0.001)), 0.0);
+            float3 Ldir = L / max(dist, 0.001);
+            float NdotL = max(dot(N, Ldir), 0.0);
+            float3 V = normalize(u.cameraPosition.xyz - P);
+            float NdotV = max(dot(N, V), 0.0);
+            float roughness = clamp(materialData.x * roughnessScale, 0.06, 0.98);
+            float f0 = clamp(materialData.y, 0.02, 0.25);
             float atten = 1.0 / max(0.35, 0.45 + dist * dist);
             float contact = 1.0 - 0.72 * exp(-dist * dist * 11.0);
+            float lightVis = 1.0;
+            if (NdotL > 0.001) {
+                lightVis = env_light_visibility(P, orb, u.viewProjection, u.viewMatrix, gPosition, envLinear);
+            }
             float3 albedo = saturate(source * 0.90 + 0.035);
-            result += albedo * orbColor * (intensity * NdotL * atten * contact);
+            result += albedo * orbColor * (intensity * NdotL * atten * contact * lightVis);
+
+            // GGX point-light specular. Roughness/F0 come from ARKit mesh
+            // classification and can be scaled with the UI slider.
+            if (reflectionsEnabled > 0.5 && NdotL > 0.001) {
+                float3 H = normalize(Ldir + V);
+                float NdotH = max(dot(N, H), 0.0);
+                float VdotH = max(dot(V, H), 0.0);
+                float a = roughness * roughness;
+                float a2 = a * a;
+                float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+                float D = a2 / (3.14159265 * denom * denom + 1e-5);
+                float k = (roughness + 1.0);
+                k = k * k / 8.0;
+                float G = (NdotL / (NdotL * (1.0 - k) + k + 1e-5))
+                        * (NdotV / (NdotV * (1.0 - k) + k + 1e-5));
+                float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
+                float spec = D * G * F / (4.0 * NdotV * NdotL + 0.001);
+                result += orbColor * (intensity * atten * contact * lightVis * NdotL * spec);
+            }
+
+            // Environment reflection (screen-space) + analytic orb mirror.
+            float gloss = 1.0 - roughness;
+            if (reflectionsEnabled > 0.5 && gloss > 0.4 && NdotV > 0.01) {
+                float3 R = reflect(-V, N);
+                // Non-metal F0 is only ~4%, so boost the (LDR) room image to
+                // keep the screen-space reflection visible on tabletops.
+                float3 reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, sourceColor, envLinear) * 3.5;
+                reflected += env_orb_reflection(P, R, orb, orbRadius, orbColor, intensity);
+                float fresnel = f0 + (1.0 - f0) * pow(1.0 - NdotV, 5.0);
+                result += reflected * (fresnel * gloss * reflectionStrength);
+            }
         }
 
         float4 clip = u.viewProjection * float4(orb, 1.0);
@@ -145,7 +284,7 @@ enum EnvironmentLightShaderSource {
             float rr = length(delta / float2(rx, ry));
             float core = exp(-rr * rr * 5.5);
             float halo = exp(-rr * rr * 0.75) * 0.28;
-            result += orbColor * (core * 2.2 + halo) * smoothstep(1.0, 0.02, rr * 0.9);
+            result += orbColor * (core * 2.2 + halo) * (1.0 - smoothstep(0.02, 1.0, rr * 0.9));
         }
         return half4(half3(saturate(result)), 1.0h);
     }
@@ -163,6 +302,7 @@ final class EnvironmentLightingCore {
     private let depthState: MTLDepthStencilState
     private var gNormal: MTLTexture?
     private var gPosition: MTLTexture?
+    private var gMaterial: MTLTexture?
     private var gDepth: MTLTexture?
     private var gSize = (width: 0, height: 0)
 
@@ -180,6 +320,7 @@ final class EnvironmentLightingCore {
         meshDescriptor.fragmentFunction = try function("env_mesh_fragment")
         meshDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
         meshDescriptor.colorAttachments[1].pixelFormat = .rgba16Float
+        meshDescriptor.colorAttachments[2].pixelFormat = .rgba16Float
         meshDescriptor.depthAttachmentPixelFormat = .depth32Float
         meshPipeline = try device.makeRenderPipelineState(descriptor: meshDescriptor)
         shadeVertexFunction = try function("env_fullscreen_vertex")
@@ -207,18 +348,19 @@ final class EnvironmentLightingCore {
         guard width > 1, height > 1 else { return }
         let gw = max(2, Int((Double(width) * gbufferScale).rounded()))
         let gh = max(2, Int((Double(height) * gbufferScale).rounded()))
-        if gSize.width != gw || gSize.height != gh || gNormal == nil || gPosition == nil || gDepth == nil {
+        if gSize.width != gw || gSize.height != gh || gNormal == nil || gPosition == nil || gMaterial == nil || gDepth == nil {
             guard let normal = makeColorTarget(width: gw, height: gh),
-                  let position = makeColorTarget(width: gw, height: gh) else { throw SplatRenderError.texture }
+                  let position = makeColorTarget(width: gw, height: gh),
+                  let material = makeColorTarget(width: gw, height: gh) else { throw SplatRenderError.texture }
             let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .depth32Float, width: gw, height: gh, mipmapped: false
             )
             depthDescriptor.usage = [.renderTarget]
             depthDescriptor.storageMode = .private
             guard let depth = device.makeTexture(descriptor: depthDescriptor) else { throw SplatRenderError.texture }
-            gNormal = normal; gPosition = position; gDepth = depth; gSize = (gw, gh)
+            gNormal = normal; gPosition = position; gMaterial = material; gDepth = depth; gSize = (gw, gh)
         }
-        guard let gNormal, let gPosition, let gDepth else { throw SplatRenderError.texture }
+        guard let gNormal, let gPosition, let gMaterial, let gDepth else { throw SplatRenderError.texture }
         var mutableUniforms = uniforms
         let meshPass = MTLRenderPassDescriptor()
         meshPass.colorAttachments[0].texture = gNormal
@@ -229,6 +371,10 @@ final class EnvironmentLightingCore {
         meshPass.colorAttachments[1].loadAction = .clear
         meshPass.colorAttachments[1].storeAction = .store
         meshPass.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        meshPass.colorAttachments[2].texture = gMaterial
+        meshPass.colorAttachments[2].loadAction = .clear
+        meshPass.colorAttachments[2].storeAction = .store
+        meshPass.colorAttachments[2].clearColor = MTLClearColor(red: 0.65, green: 0.04, blue: 0, alpha: 0)
         meshPass.depthAttachment.texture = gDepth
         meshPass.depthAttachment.loadAction = .clear
         meshPass.depthAttachment.clearDepth = 1.0
@@ -238,7 +384,8 @@ final class EnvironmentLightingCore {
         meshEncoder.setDepthStencilState(depthState)
         meshEncoder.setVertexBuffer(mesh.positions, offset: 0, index: 0)
         meshEncoder.setVertexBuffer(mesh.normals, offset: 0, index: 1)
-        meshEncoder.setVertexBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 2)
+        meshEncoder.setVertexBuffer(mesh.materials, offset: 0, index: 2)
+        meshEncoder.setVertexBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 3)
         meshEncoder.drawIndexedPrimitives(
             type: .triangle, indexCount: mesh.indexCount, indexType: .uint32,
             indexBuffer: mesh.indices, indexBufferOffset: 0
@@ -256,6 +403,7 @@ final class EnvironmentLightingCore {
         shadeEncoder.setFragmentTexture(sourceColor, index: 0)
         shadeEncoder.setFragmentTexture(gNormal, index: 1)
         shadeEncoder.setFragmentTexture(gPosition, index: 2)
+        shadeEncoder.setFragmentTexture(gMaterial, index: 3)
         shadeEncoder.setFragmentBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
         shadeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         shadeEncoder.endEncoding()
@@ -292,7 +440,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
         viewProjection: matrix_identity_float4x4,
         viewMatrix: matrix_identity_float4x4,
         cameraPosition: .zero, orbPositionRadius: .zero,
-        orbColorIntensity: .zero, params: .zero
+        orbColorIntensity: .zero, params: .zero, lightingParams: .zero
     )
     private var completedFrames = 0
     private var fpsWindowStart: CFTimeInterval = 0

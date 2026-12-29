@@ -19,6 +19,9 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     @Published private(set) var errorText: String?
     /// 0 = normal lighting, 1 = depth G-buffer, 2 = normal G-buffer.
     @Published var gbufferDebugMode: Int = 0
+    @Published var reflectionsEnabled = true
+    @Published var roughnessScale: Double = 1.0
+    @Published var reflectionStrength: Double = 1.0
     @Published var orbDistance: Double = 0.85 {
         didSet {
             if oldValue != orbDistance, isLightDemoActive {
@@ -102,12 +105,16 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             guard let base = raw.baseAddress else { return nil }
             return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
         }
-        guard let positionsBuffer, let normalsBuffer, let indicesBuffer else {
+        let materialsBuffer = environment.materials.withUnsafeBytes { raw -> MTLBuffer? in
+            guard let base = raw.baseAddress else { return nil }
+            return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+        }
+        guard let positionsBuffer, let normalsBuffer, let materialsBuffer, let indicesBuffer else {
             errorText = "无法创建环境网格 GPU 缓冲"
             return
         }
         let mesh = EnvironmentLightingMeshBuffers(
-            positions: positionsBuffer, normals: normalsBuffer,
+            positions: positionsBuffer, normals: normalsBuffer, materials: materialsBuffer,
             indices: indicesBuffer, indexCount: environment.indices.count
         )
         bridge.setMesh(mesh)
@@ -199,7 +206,11 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
             orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.12),
             orbColorIntensity: SIMD4<Float>(0.68, 0.42, 1.0, 1.9),
-            params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, Float(gbufferDebugMode))
+            params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, Float(gbufferDebugMode)),
+            lightingParams: SIMD4<Float>(
+                reflectionsEnabled ? 1 : 0,
+                Float(roughnessScale), Float(reflectionStrength), 0
+            )
         )
         bridge.update(uniforms)
         if now - lastPublish >= 0.5 {

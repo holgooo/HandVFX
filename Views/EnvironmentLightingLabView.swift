@@ -33,8 +33,12 @@ struct EnvironmentLightingLabView: View {
                 }
                 VStack(spacing: 0) {
                     topBar
-                    Spacer()
-                    panel
+                    Spacer(minLength: 8)
+                    ScrollView {
+                        panel
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(maxHeight: geo.size.height * 0.62)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -69,7 +73,7 @@ struct EnvironmentLightingLabView: View {
                 Text("环境光 · 实景漫反射")
                     .font(.system(size: 20, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text("ARKit mesh · point-light diffuse · occlusion")
+                Text("ARKit mesh · point light · diffuse + specular + SSR")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.72))
             }
@@ -87,7 +91,7 @@ struct EnvironmentLightingLabView: View {
                     divider
                     metric(title: "环境三角面", value: "\(controller.meshTriangles)")
                 }
-                Text("固定从屏幕中央出发：手指在画面上拖动即可移动光球。扫到的墙面/桌面应随它变亮与变暗；若被扫描网格挡住，光球会暂时隐藏。")
+                Text("固定从屏幕中央出发，拖动移动光球。光滑桌面/窗会出现高光与倒影；被扫描网格遮挡的光不会穿过墙/桌。切到 深度/法线/材质 可检查 G-buffer。")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.86))
                     .multilineTextAlignment(.leading)
@@ -107,9 +111,30 @@ struct EnvironmentLightingLabView: View {
                         Text("正常").tag(0)
                         Text("深度").tag(1)
                         Text("法线").tag(2)
+                        Text("材质").tag(3)
                     }
                     .pickerStyle(.segmented)
                     .tint(.purple)
+                }
+                Toggle("镜面反射（GGX 高光 + 屏幕空间反射）", isOn: $controller.reflectionsEnabled)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .tint(.purple)
+                if controller.reflectionsEnabled {
+                    HStack(spacing: 8) {
+                        Text("反射强度 \(String(format: "%.2f", controller.reflectionStrength))")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.82))
+                        Slider(value: $controller.reflectionStrength, in: 0...2)
+                            .tint(.purple)
+                    }
+                    HStack(spacing: 8) {
+                        Text("粗糙度 ×\(String(format: "%.1f", controller.roughnessScale))")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.82))
+                        Slider(value: $controller.roughnessScale, in: 0.3...2.0)
+                            .tint(.purple)
+                    }
                 }
                 HStack(spacing: 8) {
                     Button("光球回到屏幕中央") { controller.resetOrbToCenter() }
@@ -117,6 +142,10 @@ struct EnvironmentLightingLabView: View {
                     Button("重新扫描环境") { controller.restartScan() }
                         .buttonStyle(.borderedProminent)
                 }
+                Text("粗糙度/F0 来自 ARKit 网格分类的估计（非实测 PBR）；阴影与反射是屏幕空间近似，仅使用画面内可见的冻结网格。")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("先缓慢移动手机绕房间扫 3–10 秒。ARKit 会建立网格；完成后点亮一个真实世界坐标里的光球。")
                     .font(.system(size: 12.5, weight: .semibold))

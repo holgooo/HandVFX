@@ -13,4 +13,9 @@ final class EnvironmentLightingTests: XCTestCase {
         XCTAssertNotNil(library.makeFunction(name: "env_fullscreen_vertex"))
         XCTAssertNotNil(library.makeFunction(name: "env_shade_fragment"))
     }
+
+    func testEnvironmentLightUniformLayoutMatchesShader() {
+        // two float4x4 (viewProjection, viewMatrix) + five float4 fields
+        XCTAssertEqual(MemoryLayout<EnvironmentLightUniforms>.stride, 208)
+    }
 }
