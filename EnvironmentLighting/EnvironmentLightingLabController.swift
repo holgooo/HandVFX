@@ -16,12 +16,21 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
     @Published private(set) var errorText: String?
+    @Published var orbDistance: Double = 0.85 {
+        didSet {
+            if oldValue != orbDistance, isLightDemoActive {
+                orbCameraPosition.z = -Float(orbDistance)
+            }
+        }
+    }
 
     private let bridge = EnvironmentLightingBridge()
     private let core: EnvironmentLightingCore?
     private let device: MTLDevice?
-    private var pathCenter = SIMD3<Float>(0, 0, -1.5)
-    private var pathStart: CFTimeInterval = 0
+    private var orbCameraPosition = SIMD3<Float>(0, 0, -0.85)
+    private var dragStartPosition: SIMD3<Float>?
+    private var latestProjectionX: Float = 1
+    private var latestProjectionY: Float = 1
     private var didStart = false
     private var lastPublish: CFTimeInterval = 0
     private var didInstallPostProcess = false
@@ -98,11 +107,6 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             positions: positionsBuffer, normals: normalsBuffer,
             indices: indicesBuffer, indexCount: environment.indices.count
         )
-        let camera = frame.camera.transform
-        let cameraPosition = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
-        let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
-        pathCenter = cameraPosition + forward * 1.7
-        pathStart = CACurrentMediaTime()
         bridge.setMesh(mesh)
         bridge.resetStats()
         if !didInstallPostProcess {
@@ -113,6 +117,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         }
         meshTriangles = environment.triangleCount
         meshAnchorCount = anchors.count
+        orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
+        dragStartPosition = nil
         isLightDemoActive = true
         errorText = nil
     }
@@ -123,6 +129,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         didInstallPostProcess = false
         bridge.setMesh(nil)
         bridge.resetStats()
+        orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
+        dragStartPosition = nil
         meshTriangles = 0
         meshAnchorCount = 0
         fps = 0
@@ -165,17 +173,17 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             for: .portrait, viewportSize: bounds, zNear: 0.01, zFar: 50
         )
         let viewProjection = projection * simd_inverse(camera)
-        let elapsed = Float(now - pathStart)
-        let orb = pathCenter + SIMD3<Float>(
-            cos(elapsed * 0.95) * 0.58,
-            sin(elapsed * 1.55) * 0.24,
-            sin(elapsed * 0.95) * 0.34
+        latestProjectionX = projection.columns.0.x
+        latestProjectionY = projection.columns.1.y
+        let orbWorld4 = camera * SIMD4<Float>(
+            orbCameraPosition.x, orbCameraPosition.y, orbCameraPosition.z, 1
         )
+        let orb = SIMD3<Float>(orbWorld4.x, orbWorld4.y, orbWorld4.z)
         let uniforms = EnvironmentLightUniforms(
             viewProjection: viewProjection,
             cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
-            orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.105),
-            orbColorIntensity: SIMD4<Float>(0.62, 0.36, 1.0, 1.45),
+            orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.12),
+            orbColorIntensity: SIMD4<Float>(0.68, 0.42, 1.0, 1.9),
             params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, 0)
         )
         bridge.update(uniforms)
@@ -193,5 +201,30 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         Task { @MainActor [weak self] in
             self?.errorText = "AR 会话失败：\(error.localizedDescription)"
         }
+    }
+
+    func beginOrbDrag() {
+        guard isLightDemoActive, dragStartPosition == nil else { return }
+        dragStartPosition = orbCameraPosition
+    }
+
+    func dragOrb(translation: CGSize, viewSize: CGSize) {
+        guard isLightDemoActive, let start = dragStartPosition,
+              viewSize.width > 1, viewSize.height > 1 else { return }
+        let depth = abs(orbCameraPosition.z)
+        let dx = Float(translation.width) * 2 * depth
+            / max(0.01, latestProjectionX * Float(viewSize.width))
+        let dy = -Float(translation.height) * 2 * depth
+            / max(0.01, latestProjectionY * Float(viewSize.height))
+        orbCameraPosition = SIMD3<Float>(start.x + dx, start.y + dy, -depth)
+    }
+
+    func endOrbDrag() {
+        dragStartPosition = nil
+    }
+
+    func resetOrbToCenter() {
+        dragStartPosition = nil
+        orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
     }
 }

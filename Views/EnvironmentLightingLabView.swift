@@ -16,25 +16,39 @@ struct EnvironmentLightingLabView: View {
     @StateObject private var controller = EnvironmentLightingLabController()
 
     var body: some View {
-        ZStack {
-            EnvironmentLightingARView(controller: controller).ignoresSafeArea()
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                panel
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            if let errorText = controller.errorText {
-                Text(errorText)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(12)
-                    .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 24)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 70)
+        GeometryReader { geo in
+            ZStack {
+                EnvironmentLightingARView(controller: controller).ignoresSafeArea()
+                if controller.isLightDemoActive {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    controller.beginOrbDrag()
+                                    controller.dragOrb(translation: value.translation, viewSize: geo.size)
+                                }
+                                .onEnded { _ in controller.endOrbDrag() }
+                        )
+                }
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
+                    panel
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                if let errorText = controller.errorText {
+                    Text(errorText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(12)
+                        .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
+                        .padding(.horizontal, 24)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 70)
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -73,13 +87,24 @@ struct EnvironmentLightingLabView: View {
                     divider
                     metric(title: "环境三角面", value: "\(controller.meshTriangles)")
                 }
-                Text("设备光源：紫色点光源正沿世界空间小轨道移动。扫到的墙面/桌面应随它变亮与变暗；光球被网格挡住时也会隐藏。")
+                Text("固定从屏幕中央出发：手指在画面上拖动即可移动光球。扫到的墙面/桌面应随它变亮与变暗；若被扫描网格挡住，光球会暂时隐藏。")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.86))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("重新扫描环境") { controller.restartScan() }
-                    .buttonStyle(.borderedProminent)
+                HStack(spacing: 8) {
+                    Text("光球距离 \(String(format: "%.2f", controller.orbDistance))m")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.82))
+                    Slider(value: $controller.orbDistance, in: 0.35...2.5)
+                        .tint(.purple)
+                }
+                HStack(spacing: 8) {
+                    Button("光球回到屏幕中央") { controller.resetOrbToCenter() }
+                        .buttonStyle(.bordered)
+                    Button("重新扫描环境") { controller.restartScan() }
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 Text("先缓慢移动手机绕房间扫 3–10 秒。ARKit 会建立网格；完成后点亮一个真实世界坐标里的光球。")
                     .font(.system(size: 12.5, weight: .semibold))
