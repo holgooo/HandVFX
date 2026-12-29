@@ -1,0 +1,123 @@
+import SwiftUI
+import ARKit
+import RealityKit
+
+struct EnvironmentLightingARView: UIViewRepresentable {
+    let controller: EnvironmentLightingLabController
+    func makeUIView(context: Context) -> ARView { controller.arView }
+    func updateUIView(_ uiView: ARView, context: Context) {}
+}
+
+/// Step-1 environment-light probe: scan the room with ARKit mesh, freeze a
+/// snapshot, then move a point-light orb through it and add diffuse light on
+/// the scanned surfaces while respecting mesh occlusion.
+struct EnvironmentLightingLabView: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var controller = EnvironmentLightingLabController()
+
+    var body: some View {
+        ZStack {
+            EnvironmentLightingARView(controller: controller).ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
+                Spacer()
+                panel
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            if let errorText = controller.errorText {
+                Text(errorText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(12)
+                    .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 24)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 70)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task { controller.start() }
+        .onDisappear { controller.stop() }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(width: 38, height: 38)
+                    .background(.black.opacity(0.55), in: Circle())
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("环境光 · 实景漫反射")
+                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("ARKit mesh · point-light diffuse · occlusion")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            Spacer()
+        }
+    }
+
+    private var panel: some View {
+        VStack(spacing: 10) {
+            if controller.isLightDemoActive {
+                HStack(spacing: 0) {
+                    metric(title: "FPS", value: String(format: "%.1f", controller.fps))
+                    divider
+                    metric(title: "整帧 GPU", value: String(format: "%.1f ms", controller.gpuMilliseconds))
+                    divider
+                    metric(title: "环境三角面", value: "\(controller.meshTriangles)")
+                }
+                Text("设备光源：紫色点光源正沿世界空间小轨道移动。扫到的墙面/桌面应随它变亮与变暗；光球被网格挡住时也会隐藏。")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("重新扫描环境") { controller.restartScan() }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Text("先缓慢移动手机绕房间扫 3–10 秒。ARKit 会建立网格；完成后点亮一个真实世界坐标里的光球。")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    metric(title: "网格锚点", value: "\(controller.meshAnchorCount)")
+                    divider
+                    metric(title: "环境三角面", value: "\(controller.meshTriangles)")
+                }
+                Button("完成扫描并点亮光球") { controller.captureEnvironmentAndStartLightDemo() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(controller.meshTriangles < 20)
+                Text("首版光照仅用扫描网格法线与相机颜色近似 albedo；没有真实材质、反射/阴影贴图，也不包含 MLP/高斯层或虚式·茈手势。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.70))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(.white.opacity(0.13), lineWidth: 1))
+    }
+
+    private var divider: some View {
+        Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 32)
+    }
+
+    private func metric(title: String, value: String) -> some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+            Text(value)
+                .font(.system(size: 16, weight: .heavy, design: .monospaced))
+                .foregroundStyle(.white)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

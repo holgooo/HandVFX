@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var showModelLibrary = false
     @State private var showSplatLab = false
     @State private var showSplatARLab = false
+    @State private var showEnvironmentLab = false
 
     var body: some View {
         ZStack {
@@ -58,6 +59,11 @@ struct SettingsView: View {
             model.resumeCameraAfterExclusiveFeature()
         }) {
             SplatARLabView()
+        }
+        .fullScreenCover(isPresented: $showEnvironmentLab, onDismiss: {
+            model.resumeCameraAfterExclusiveFeature()
+        }) {
+            EnvironmentLightingLabView()
         }
     }
 
@@ -276,6 +282,21 @@ struct SettingsView: View {
             .buttonStyle(VFXCapsuleButtonStyle(filled: false))
             .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
             Text("联合探针会让 ARKit 相机、水平平面、Vision 手部与高斯后处理同时运行，HUD 的整帧 GPU 时间包含 ARView 相机与高斯层。")
+                .font(.system(size: 11))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if model.suspendCameraForExclusiveFeature() {
+                    showEnvironmentLab = true
+                }
+            } label: {
+                Label("打开环境扫描光照探针", systemImage: "light.max")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
+            Text("第1步环境光验证：先扫描房间网格，再让一个世界空间里的点光源移动，用扫描法线/深度计算真实表面的漫反射与遮挡。")
                 .font(.system(size: 11))
                 .foregroundStyle(VFXTheme.textSecondary)
                 .lineSpacing(2)

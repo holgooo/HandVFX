@@ -1,0 +1,197 @@
+import Foundation
+import SwiftUI
+import Metal
+import QuartzCore
+import simd
+@preconcurrency import ARKit
+@preconcurrency import RealityKit
+
+@MainActor
+final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSessionDelegate {
+    let arView: ARView
+    @Published private(set) var meshAnchorCount = 0
+    @Published private(set) var meshTriangles = 0
+    @Published private(set) var isLightDemoActive = false
+    @Published private(set) var fps: Double = 0
+    @Published private(set) var gpuMilliseconds: Double = 0
+    @Published private(set) var cpuMilliseconds: Double = 0
+    @Published private(set) var errorText: String?
+
+    private let bridge = EnvironmentLightingBridge()
+    private let core: EnvironmentLightingCore?
+    private let device: MTLDevice?
+    private var pathCenter = SIMD3<Float>(0, 0, -1.5)
+    private var pathStart: CFTimeInterval = 0
+    private var didStart = false
+    private var lastPublish: CFTimeInterval = 0
+    private var didInstallPostProcess = false
+
+    override init() {
+        let metalDevice = MTLCreateSystemDefaultDevice()
+        device = metalDevice
+        arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        if let metalDevice {
+            core = try? EnvironmentLightingCore(device: metalDevice)
+        } else {
+            core = nil
+        }
+        super.init()
+        arView.session.delegate = self
+        bridge.attach(core: core)
+        if metalDevice == nil {
+            errorText = "此设备没有可用的 Metal GPU"
+        } else if core == nil {
+            errorText = "环境光 shader 编译失败"
+        }
+    }
+
+    func start() {
+        guard !didStart else { return }
+        didStart = true
+        let configuration = ARWorldTrackingConfiguration()
+        configuration.planeDetection = [.horizontal]
+        configuration.environmentTexturing = .automatic
+        configuration.isLightEstimationEnabled = true
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+            configuration.sceneReconstruction = .meshWithClassification
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            configuration.frameSemantics.insert(.sceneDepth)
+        }
+        arView.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    func stop() {
+        arView.session.pause()
+        arView.renderCallbacks.postProcess = nil
+    }
+
+    func captureEnvironmentAndStartLightDemo() {
+        guard let frame = arView.session.currentFrame else {
+            errorText = "AR 相机尚未就绪"
+            return
+        }
+        let anchors = frame.anchors.compactMap { $0 as? ARMeshAnchor }
+        let environment = EnvironmentMesh(anchors: anchors, maxTriangles: 80_000)
+        guard !environment.indices.isEmpty, environment.triangleCount >= 20,
+              let device else {
+            errorText = "还没有足够的房间网格。请先缓慢移动手机扫描 3–10 秒，让地面/墙面/桌面出现网格再点亮光球。"
+            return
+        }
+        let positionsBuffer = environment.positions.withUnsafeBytes { raw -> MTLBuffer? in
+            guard let base = raw.baseAddress else { return nil }
+            return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+        }
+        let normalsBuffer = environment.normals.withUnsafeBytes { raw -> MTLBuffer? in
+            guard let base = raw.baseAddress else { return nil }
+            return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+        }
+        let indicesBuffer = environment.indices.withUnsafeBytes { raw -> MTLBuffer? in
+            guard let base = raw.baseAddress else { return nil }
+            return device.makeBuffer(bytes: base, length: raw.count, options: .storageModeShared)
+        }
+        guard let positionsBuffer, let normalsBuffer, let indicesBuffer else {
+            errorText = "无法创建环境网格 GPU 缓冲"
+            return
+        }
+        let mesh = EnvironmentLightingMeshBuffers(
+            positions: positionsBuffer, normals: normalsBuffer,
+            indices: indicesBuffer, indexCount: environment.indices.count
+        )
+        let camera = frame.camera.transform
+        let cameraPosition = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+        let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
+        pathCenter = cameraPosition + forward * 1.7
+        pathStart = CACurrentMediaTime()
+        bridge.setMesh(mesh)
+        bridge.resetStats()
+        if !didInstallPostProcess {
+            didInstallPostProcess = true
+            arView.renderCallbacks.postProcess = { [bridge] context in
+                bridge.render(context: context)
+            }
+        }
+        meshTriangles = environment.triangleCount
+        meshAnchorCount = anchors.count
+        isLightDemoActive = true
+        errorText = nil
+    }
+
+    func restartScan() {
+        isLightDemoActive = false
+        arView.renderCallbacks.postProcess = nil
+        didInstallPostProcess = false
+        bridge.setMesh(nil)
+        bridge.resetStats()
+        meshTriangles = 0
+        meshAnchorCount = 0
+        fps = 0
+        gpuMilliseconds = 0
+        cpuMilliseconds = 0
+        errorText = nil
+        let configuration = ARWorldTrackingConfiguration()
+        configuration.planeDetection = [.horizontal]
+        configuration.environmentTexturing = .automatic
+        configuration.isLightEstimationEnabled = true
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+            configuration.sceneReconstruction = .meshWithClassification
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            configuration.frameSemantics.insert(.sceneDepth)
+        }
+        arView.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        MainActor.assumeIsolated { self.handleFrame(frame) }
+    }
+
+    private func handleFrame(_ frame: ARFrame) {
+        let now = CACurrentMediaTime()
+        if !isLightDemoActive {
+            if now - lastPublish >= 0.25 {
+                lastPublish = now
+                let anchors = frame.anchors.compactMap { $0 as? ARMeshAnchor }
+                meshAnchorCount = anchors.count
+                meshTriangles = anchors.reduce(0) { $0 + $1.geometry.faces.count }
+            }
+            return
+        }
+        let camera = frame.camera.transform
+        let cameraPosition = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+        let bounds = arView.bounds.size
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let projection = frame.camera.projectionMatrix(
+            for: .portrait, viewportSize: bounds, zNear: 0.01, zFar: 50
+        )
+        let viewProjection = projection * simd_inverse(camera)
+        let elapsed = Float(now - pathStart)
+        let orb = pathCenter + SIMD3<Float>(
+            cos(elapsed * 0.95) * 0.58,
+            sin(elapsed * 1.55) * 0.24,
+            sin(elapsed * 0.95) * 0.34
+        )
+        let uniforms = EnvironmentLightUniforms(
+            viewProjection: viewProjection,
+            cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
+            orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.105),
+            orbColorIntensity: SIMD4<Float>(0.62, 0.36, 1.0, 1.45),
+            params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, 0)
+        )
+        bridge.update(uniforms)
+        if now - lastPublish >= 0.5 {
+            lastPublish = now
+            let stats = bridge.snapshot()
+            fps = stats.fps
+            gpuMilliseconds = stats.gpuMs
+            cpuMilliseconds = stats.cpuMs
+            if let error = stats.error { errorText = error }
+        }
+    }
+
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.errorText = "AR 会话失败：\(error.localizedDescription)"
+        }
+    }
+}
