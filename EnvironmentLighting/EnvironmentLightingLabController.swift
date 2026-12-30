@@ -315,7 +315,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             denseDepthHeight = h
         }
         let display = frame.displayTransform(for: orientation, viewportSize: viewportSize)
-        guard display.isInvertible, let texture = denseDepthTexture,
+        let determinant = display.a * display.d - display.b * display.c
+        guard abs(determinant) > 1e-6, let texture = denseDepthTexture,
               CVPixelBufferLockBaseAddress(depthMap, .readOnly) == kCVReturnSuccess else {
             denseDepthValid = false
             return
