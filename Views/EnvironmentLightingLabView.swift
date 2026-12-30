@@ -91,7 +91,7 @@ struct EnvironmentLightingLabView: View {
                     divider
                     metric(title: "环境三角面", value: "\(controller.meshTriangles)")
                 }
-                Text("固定从屏幕中央出发，拖动移动光球。光滑桌面/窗会出现高光与倒影；被扫描网格遮挡的光不会穿过墙/桌。切到 深度/法线/材质 可检查 G-buffer。")
+                Text("固定从屏幕中央出发，拖动移动光球；初始距离会自动避让镜头中心表面，也可用滑杆调整。光滑桌面/窗会出现高光与倒影；被扫描网格遮挡的光不会穿过墙/桌。")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.86))
                     .multilineTextAlignment(.leading)

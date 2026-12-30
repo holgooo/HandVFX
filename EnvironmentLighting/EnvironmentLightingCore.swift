@@ -21,7 +21,7 @@ struct EnvironmentLightUniforms {
 struct EnvironmentLightingMeshBuffers {
     let positions: MTLBuffer
     let normals: MTLBuffer
-    /// float2 per vertex: x = roughness, y = F0.
+    /// float4 per vertex: x = roughness, y = F0, z = SSR allowed.
     let materials: MTLBuffer
     let indices: MTLBuffer
     let indexCount: Int
@@ -44,7 +44,7 @@ enum EnvironmentLightShaderSource {
         float4 position [[position]];
         float3 worldNormal;
         float3 worldPosition;
-        float2 material;
+        float4 material;
     };
     struct EnvGBufferOut {
         float4 normal [[color(0)]];
@@ -55,7 +55,7 @@ enum EnvironmentLightShaderSource {
         uint vid [[vertex_id]],
         const device float3* positions [[buffer(0)]],
         const device float3* normals [[buffer(1)]],
-        const device float2* materials [[buffer(2)]],
+        const device float4* materials [[buffer(2)]],
         constant EnvUniforms& u [[buffer(3)]]
     ) {
         float3 p = positions[vid];
@@ -70,7 +70,7 @@ enum EnvironmentLightShaderSource {
         EnvGBufferOut out;
         out.normal = float4(normalize(in.worldNormal + float3(0.0001)), 1.0);
         out.position = float4(in.worldPosition, 1.0);
-        out.material = float4(in.material, 0.0, 1.0);
+        out.material = in.material;
         return out;
     }
     struct EnvFullscreenOut {
@@ -122,26 +122,37 @@ enum EnvironmentLightShaderSource {
     // miss; the caller adds the analytic orb mirror and Fresnel weight.
     static float3 env_ssr(
         float3 P, float3 R, float3 N, float4x4 viewProjection, float4x4 viewMatrix,
-        texture2d<float> gPosition, texture2d<float> sourceColor, sampler s
+        texture2d<float> gPosition, texture2d<float> gNormal,
+        texture2d<float> sourceColor, sampler s
     ) {
-        float t = 0.06;
-        const int steps = 12;
+        float t = 0.05;
+        const int steps = 20;
         for (int i = 0; i < steps; i++) {
-            float3 q = P + R * t + N * 0.015;
+            float3 q = P + R * t + N * 0.012;
             float4 clip = viewProjection * float4(q, 1.0);
-            if (clip.w <= 0.02) { break; }
+            if (clip.w <= 0.05) { break; }
             float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { break; }
+            if (uv.x < 0.015 || uv.x > 0.985 || uv.y < 0.015 || uv.y > 0.985) { break; }
             float4 occ = gPosition.sample(s, uv);
             if (occ.w > 0.5) {
                 float occDepth = env_view_depth(viewMatrix, occ.xyz);
                 float diff = occDepth - clip.w;
-                if (diff > 0.0 && diff < max(0.05, clip.w * 0.03)) {
-                    return saturate(sourceColor.sample(s, uv).rgb);
+                float thickness = max(0.08, clip.w * 0.06);
+                if (diff > 0.0 && diff < thickness) {
+                    // Only accept front-facing hits; this prevents the trace
+                    // from latching onto back-facing geometry and drawing the
+                    // blocky "cracked glass" duplicate.
+                    float3 hitN = normalize(gNormal.sample(s, uv).xyz + float3(0.0001));
+                    if (dot(hitN, R) < -0.02) {
+                        float3 color = saturate(sourceColor.sample(s, uv).rgb);
+                        float2 edge = smoothstep(float2(0.0), float2(0.06), uv)
+                                    * smoothstep(float2(0.0), float2(0.06), 1.0 - uv);
+                        return color * edge.x * edge.y;
+                    }
                 }
-                if (diff < 0.0) { break; }
+                if (diff < -thickness) { break; }
             }
-            t += 0.10 * (1.0 + float(i) * 0.32);
+            t += 0.06 + 0.045 * t;
         }
         return float3(0.0);
     }
@@ -255,9 +266,12 @@ enum EnvironmentLightShaderSource {
             float gloss = 1.0 - roughness;
             if (reflectionsEnabled > 0.5 && gloss > 0.4 && NdotV > 0.01) {
                 float3 R = reflect(-V, N);
-                // Non-metal F0 is only ~4%, so boost the (LDR) room image to
-                // keep the screen-space reflection visible on tabletops.
-                float3 reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, sourceColor, envLinear) * 3.5;
+                float3 reflected = float3(0.0);
+                if (materialData.z > 0.5) {
+                    // Non-metal F0 is only ~4%, so boost the (LDR) room image
+                    // to keep the screen-space reflection visible on tabletops.
+                    reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, gNormal, sourceColor, envLinear) * 2.4;
+                }
                 reflected += env_orb_reflection(P, R, orb, orbRadius, orbColor, intensity);
                 float fresnel = f0 + (1.0 - f0) * pow(1.0 - NdotV, 5.0);
                 result += reflected * (fresnel * gloss * reflectionStrength);
@@ -483,7 +497,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
                 commandBuffer: context.commandBuffer,
                 sourceColor: context.sourceColorTexture,
                 targetColor: outputTexture,
-                mesh: mesh, uniforms: uniforms, gbufferScale: 0.5
+                mesh: mesh, uniforms: uniforms, gbufferScale: 0.75
             )
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

@@ -5,14 +5,16 @@ import simd
 
 /// One frozen snapshot of the room reconstruction produced by a short ARKit
 /// scan pass. Positions/normals/indices are kept for the G-buffer; each vertex
-/// also carries an approximate material (roughness, F0) derived from ARKit's
-/// per-face mesh classification so tables/windows reflect differently from
-/// walls. Live camera colour is still the approximate albedo.
+/// also carries an approximate material derived from ARKit's per-face mesh
+/// classification so tables/windows reflect differently from walls. Live
+/// camera colour is still the approximate albedo.
 struct EnvironmentMesh {
     var positions: [SIMD3<Float>] = []
     var normals: [SIMD3<Float>] = []
-    /// x = perceived roughness (0 mirror, 1 diffuse), y = F0 (specular reflectance).
-    var materials: [SIMD2<Float>] = []
+    /// x = perceived roughness (0 mirror, 1 diffuse), y = F0 (specular
+    /// reflectance), z = whether screen-space environment reflection is
+    /// allowed (0 for glass/walls where SSR produces wrong duplicates).
+    var materials: [SIMD4<Float>] = []
     var indices: [UInt32] = []
 
     init(anchors: [ARMeshAnchor], maxTriangles: Int = 80_000) {
@@ -77,26 +79,29 @@ struct EnvironmentMesh {
 
     var triangleCount: Int { indices.count / 3 }
 
-    private static let defaultMaterial = SIMD2<Float>(0.65, 0.04)
+    private static let defaultMaterial = SIMD4<Float>(0.65, 0.04, 1, 0)
 
     /// ARKit's semantic reconstruction gives us a coarse material hint. These
     /// values are deliberately conservative: ARKit classification is noisy,
     /// and thin/transparent surfaces are not reliable, so this is a visual
     /// approximation rather than measured PBR material data.
-    private static func material(for classification: ARMeshClassification) -> SIMD2<Float> {
+    private static func material(for classification: ARMeshClassification) -> SIMD4<Float> {
         switch classification {
         case .table:
-            return SIMD2<Float>(0.27, 0.045)
+            return SIMD4<Float>(0.27, 0.045, 1, 0)
         case .floor:
-            return SIMD2<Float>(0.44, 0.04)
+            return SIMD4<Float>(0.44, 0.04, 1, 0)
         case .seat:
-            return SIMD2<Float>(0.62, 0.04)
+            return SIMD4<Float>(0.62, 0.04, 1, 0)
         case .window:
-            return SIMD2<Float>(0.09, 0.06)
+            // Glass: keep the sharp GGX highlight and analytic orb glint, but
+            // skip SSR — the camera already sees through the window and the
+            // screen-space trace would duplicate the outdoor scene.
+            return SIMD4<Float>(0.09, 0.06, 0, 0)
         case .wall, .ceiling:
-            return SIMD2<Float>(0.88, 0.035)
+            return SIMD4<Float>(0.88, 0.035, 0, 0)
         case .door:
-            return SIMD2<Float>(0.55, 0.04)
+            return SIMD4<Float>(0.55, 0.04, 1, 0)
         case .none:
             return defaultMaterial
         @unknown default:

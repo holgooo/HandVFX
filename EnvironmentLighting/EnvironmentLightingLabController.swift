@@ -4,6 +4,7 @@ import UIKit
 import Metal
 import QuartzCore
 import simd
+import CoreVideo
 @preconcurrency import ARKit
 @preconcurrency import RealityKit
 
@@ -17,7 +18,7 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var cpuMilliseconds: Double = 0
     @Published private(set) var errorText: String?
-    /// 0 = normal lighting, 1 = depth G-buffer, 2 = normal G-buffer.
+    /// 0 = normal lighting, 1 = depth, 2 = normal, 3 = gloss/roughness G-buffer.
     @Published var gbufferDebugMode: Int = 0
     @Published var reflectionsEnabled = true
     @Published var roughnessScale: Double = 1.0
@@ -127,6 +128,15 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         }
         meshTriangles = environment.triangleCount
         meshAnchorCount = anchors.count
+        // Start the orb in front of whatever surface is at the centre of the
+        // frame. A fixed 0.85 m start was often already behind a desk/window
+        // and the orb was correctly hidden by the mesh — which looked like the
+        // feature was broken. LiDAR centre depth gives a better default; the
+        // distance slider still allows manual control.
+        if let depthMap = frame.sceneDepth?.depthMap,
+           let centerDepth = Self.centerDepth(of: depthMap) {
+            orbDistance = Double(min(2.5, max(0.35, centerDepth - 0.25)))
+        }
         orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
         dragStartPosition = nil
         isLightDemoActive = true
@@ -261,5 +271,22 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
         return scene?.interfaceOrientation ?? .portrait
+    }
+
+    /// Reads the LiDAR depth at the centre of the camera image. The depth map
+    /// is stored in sensor orientation, but the centre pixel is the centre in
+    /// any rotation, so no display transform is needed here.
+    private static func centerDepth(of depthMap: CVPixelBuffer) -> Float? {
+        guard CVPixelBufferGetPixelFormatType(depthMap) == kCVPixelFormatType_DepthFloat32,
+              CVPixelBufferLockBaseAddress(depthMap, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
+        let width = CVPixelBufferGetWidth(depthMap)
+        let height = CVPixelBufferGetHeight(depthMap)
+        guard width > 0, height > 0, let base = CVPixelBufferGetBaseAddress(depthMap) else { return nil }
+        let row = base.advanced(by: (height / 2) * CVPixelBufferGetBytesPerRow(depthMap))
+            .assumingMemoryBound(to: Float32.self)
+        let value = row[width / 2]
+        guard value.isFinite, value > 0.05, value < 10 else { return nil }
+        return value
     }
 }
