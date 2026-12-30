@@ -11,11 +11,20 @@ struct EnvironmentLightUniforms {
     /// `inverse(camera.transform)` this includes the camera-sensor -> screen
     /// rotation (90 degrees in portrait), which keeps the G-buffer upright.
     var viewMatrix: simd_float4x4
+    /// Inverse of viewMatrix: oriented view space -> world space (used to
+    /// reconstruct world positions from dense LiDAR depth).
+    var worldFromView: simd_float4x4
     var cameraPosition: SIMD4<Float>
     var orbPositionRadius: SIMD4<Float>
     var orbColorIntensity: SIMD4<Float>
     var params: SIMD4<Float> // x active, y projection xx, z projection yy, w debug mode (0 off, 1 depth, 2 normal)
     var lightingParams: SIMD4<Float> // x reflections on, y roughness scale, z reflection strength, w unused
+    /// Inverse displayTransform rows (normalized viewport UV -> normalized
+    /// camera/depth-image UV).
+    var depthTransformX: SIMD4<Float>
+    var depthTransformY: SIMD4<Float>
+    /// x = dense depth valid, y = depth texture width, z = depth texture height.
+    var depthParams: SIMD4<Float>
 }
 
 struct EnvironmentLightingMeshBuffers {
@@ -34,11 +43,15 @@ enum EnvironmentLightShaderSource {
     struct EnvUniforms {
         float4x4 viewProjection;
         float4x4 viewMatrix;
+        float4x4 worldFromView;
         float4 cameraPosition;
         float4 orbPositionRadius;
         float4 orbColorIntensity;
         float4 params;
         float4 lightingParams;
+        float4 depthTransformX;
+        float4 depthTransformY;
+        float4 depthParams;
     };
     struct EnvMeshOut {
         float4 position [[position]];
@@ -85,6 +98,7 @@ enum EnvironmentLightShaderSource {
         return out;
     }
     constexpr sampler envLinear(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr sampler envDepthSampler(coord::normalized, address::clamp_to_edge, filter::linear);
     static inline float env_view_depth(float4x4 viewMatrix, float3 worldPos) {
         return -(viewMatrix * float4(worldPos, 1.0)).z;
     }
@@ -101,7 +115,7 @@ enum EnvironmentLightShaderSource {
         float3 lightNdc = lightClip.xyz / lightClip.w;
         if (abs(lightNdc.x) > 1.15 || abs(lightNdc.y) > 1.15) { return 1.0; }
         const int steps = 8;
-        for (int i = 1; i < steps; i++) {
+        for (int i = 2; i < steps; i++) {
             float t = float(i) / float(steps);
             float3 samplePos = mix(P, lightPos, t);
             float4 clip = viewProjection * float4(samplePos, 1.0);
@@ -111,7 +125,7 @@ enum EnvironmentLightShaderSource {
             float4 occ = gPosition.sample(s, uv);
             if (occ.w > 0.5) {
                 float occDepth = env_view_depth(viewMatrix, occ.xyz);
-                float bias = max(0.03, clip.w * 0.02);
+                float bias = max(0.04, clip.w * 0.03);
                 if (occDepth > 0.0 && occDepth < clip.w - bias) { return 0.0; }
             }
         }
@@ -181,6 +195,7 @@ enum EnvironmentLightShaderSource {
         texture2d<float> gNormal [[texture(1)]],
         texture2d<float> gPosition [[texture(2)]],
         texture2d<float> gMaterial [[texture(3)]],
+        texture2d<float> depthMap [[texture(4)]],
         constant EnvUniforms& u [[buffer(1)]]
     ) {
         float2 uv = clamp(in.uv, float2(0.001), float2(0.999));
@@ -193,6 +208,35 @@ enum EnvironmentLightShaderSource {
         float3 orbColor = u.orbColorIntensity.rgb;
         float intensity = u.orbColorIntensity.w;
         float3 result = source;
+
+        // Dense LiDAR depth -> world position/normal for lighting. The depth
+        // map is in camera-sensor orientation; the inverse display transform
+        // maps oriented viewport UV back to depth-image UV. Reconstruct the
+        // oriented view position from the projection scales. Derivatives are
+        // evaluated unconditionally (uniform control flow) and only consumed
+        // when the depth sample is valid.
+        float2 depthImgUV = float2(
+            dot(u.depthTransformX.xyz, float3(uv, 1.0)),
+            dot(u.depthTransformY.xyz, float3(uv, 1.0))
+        );
+        float rawDepth = depthMap.sample(envDepthSampler, clamp(depthImgUV, float2(0.0), float2(1.0))).r;
+        float2 denseNdc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        float3 denseViewPos = float3(
+            denseNdc.x * rawDepth / max(u.params.y, 0.001),
+            denseNdc.y * rawDepth / max(u.params.z, 0.001),
+            -rawDepth
+        );
+        float3 denseWorldPos = (u.worldFromView * float4(denseViewPos, 1.0)).xyz;
+        float3 denseDPX = dfdx(denseWorldPos);
+        float3 denseDPY = dfdy(denseWorldPos);
+        float3 denseN = normalize(cross(denseDPX, denseDPY) + float3(0.00001));
+        bool denseValid = u.depthParams.x > 0.5
+            && depthImgUV.x > 0.0 && depthImgUV.x < 1.0
+            && depthImgUV.y > 0.0 && depthImgUV.y < 1.0
+            && rawDepth > 0.08 && rawDepth < 6.5;
+        if (dot(denseN, u.cameraPosition.xyz - denseWorldPos) < 0.0) { denseN = -denseN; }
+
+        bool hasMesh = positionData.w > 0.5;
 
         // Optional G-buffer visualisation for verifying orientation/coverage.
         // 1 = view-space depth (near white, far dark), 2 = world normal,
@@ -223,17 +267,23 @@ enum EnvironmentLightShaderSource {
         // approximate albedo (no material scan yet). The distance term is
         // clamped for stability; the contact term is a cheap self-shadow of
         // the emissive sphere against the surface it is close to.
-        if (positionData.w > 0.5) {
-            float3 P = positionData.xyz;
-            float3 N = normalize(normalData.xyz + float3(0.0001));
+        if (hasMesh || denseValid) {
+            // Prefer dense LiDAR geometry for shading: it covers the whole
+            // scene and has smoother normals than the sparse scan mesh, which
+            // removes the hard rectangular lighting patches at mesh borders.
+            // Mesh classification still supplies roughness/F0 where present.
+            float3 P = denseValid ? denseWorldPos : positionData.xyz;
+            float3 N = denseValid ? denseN : normalize(normalData.xyz + float3(0.0001));
+            float4 mat = hasMesh ? materialData : float4(0.65, 0.04, 1.0, 0.7);
             float3 L = orb - P;
             float dist = length(L);
             float3 Ldir = L / max(dist, 0.001);
             float NdotL = max(dot(N, Ldir), 0.0);
             float3 V = normalize(u.cameraPosition.xyz - P);
             float NdotV = max(dot(N, V), 0.0);
-            float roughness = clamp(materialData.x * roughnessScale, 0.06, 0.98);
-            float f0 = clamp(materialData.y, 0.02, 0.25);
+            float roughness = clamp(mat.x * roughnessScale, 0.06, 0.98);
+            float f0 = clamp(mat.y, 0.02, 0.25);
+            float diffuseScale = clamp(mat.w, 0.0, 1.0);
             float atten = 1.0 / max(0.35, 0.45 + dist * dist);
             float contact = 1.0 - 0.72 * exp(-dist * dist * 11.0);
             float lightVis = 1.0;
@@ -241,7 +291,7 @@ enum EnvironmentLightShaderSource {
                 lightVis = env_light_visibility(P, orb, u.viewProjection, u.viewMatrix, gPosition, envLinear);
             }
             float3 albedo = saturate(source * 0.90 + 0.035);
-            result += albedo * orbColor * (intensity * NdotL * atten * contact * lightVis);
+            result += albedo * orbColor * (intensity * NdotL * atten * contact * lightVis * diffuseScale);
 
             // GGX point-light specular. Roughness/F0 come from ARKit mesh
             // classification and can be scaled with the UI slider.
@@ -267,7 +317,7 @@ enum EnvironmentLightShaderSource {
             if (reflectionsEnabled > 0.5 && gloss > 0.4 && NdotV > 0.01) {
                 float3 R = reflect(-V, N);
                 float3 reflected = float3(0.0);
-                if (materialData.z > 0.5) {
+                if (mat.z > 0.5) {
                     // Non-metal F0 is only ~4%, so boost the (LDR) room image
                     // to keep the screen-space reflection visible on tabletops.
                     reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, gNormal, sourceColor, envLinear) * 2.4;
@@ -284,10 +334,27 @@ enum EnvironmentLightShaderSource {
         float2 orbUv = float2(orbNdc.x * 0.5 + 0.5, 0.5 - orbNdc.y * 0.5);
         bool orbVisible = clip.w > 0.05 && u.params.x > 0.5;
         if (orbVisible) {
-            float4 occluder = gPosition.sample(envLinear, clamp(orbUv, float2(0.001), float2(0.999)));
-            if (occluder.w > 0.5) {
-                float occluderViewDepth = -(u.viewMatrix * float4(occluder.xyz, 1.0)).z;
-                if (occluderViewDepth > 0.0 && occluderViewDepth < orbDepth - 0.035) { orbVisible = false; }
+            float2 clampedOrbUv = clamp(orbUv, float2(0.001), float2(0.999));
+            bool checked = false;
+            if (u.depthParams.x > 0.5) {
+                float2 orbImgUV = float2(
+                    dot(u.depthTransformX.xyz, float3(clampedOrbUv, 1.0)),
+                    dot(u.depthTransformY.xyz, float3(clampedOrbUv, 1.0))
+                );
+                if (orbImgUV.x > 0.0 && orbImgUV.x < 1.0 && orbImgUV.y > 0.0 && orbImgUV.y < 1.0) {
+                    float denseOrbDepth = depthMap.sample(envDepthSampler, orbImgUV).r;
+                    if (denseOrbDepth > 0.08 && denseOrbDepth < 8.0) {
+                        checked = true;
+                        if (denseOrbDepth < orbDepth - 0.035) { orbVisible = false; }
+                    }
+                }
+            }
+            if (!checked) {
+                float4 occluder = gPosition.sample(envLinear, clampedOrbUv);
+                if (occluder.w > 0.5) {
+                    float occluderViewDepth = -(u.viewMatrix * float4(occluder.xyz, 1.0)).z;
+                    if (occluderViewDepth > 0.0 && occluderViewDepth < orbDepth - 0.035) { orbVisible = false; }
+                }
             }
         }
         if (orbVisible) {
@@ -356,6 +423,7 @@ final class EnvironmentLightingCore {
         targetColor: MTLTexture,
         mesh: EnvironmentLightingMeshBuffers,
         uniforms: EnvironmentLightUniforms,
+        depthTexture: MTLTexture?,
         gbufferScale: CGFloat = 0.5
     ) throws {
         let width = targetColor.width, height = targetColor.height
@@ -418,6 +486,9 @@ final class EnvironmentLightingCore {
         shadeEncoder.setFragmentTexture(gNormal, index: 1)
         shadeEncoder.setFragmentTexture(gPosition, index: 2)
         shadeEncoder.setFragmentTexture(gMaterial, index: 3)
+        // When no dense depth is available the flag in depthParams disables it;
+        // still bind a valid float texture so argument validation is happy.
+        shadeEncoder.setFragmentTexture(depthTexture ?? gPosition, index: 4)
         shadeEncoder.setFragmentBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
         shadeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         shadeEncoder.endEncoding()
@@ -450,11 +521,14 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var core: EnvironmentLightingCore?
     private var mesh: EnvironmentLightingMeshBuffers?
+    private var denseDepthTexture: MTLTexture?
     private var uniforms = EnvironmentLightUniforms(
         viewProjection: matrix_identity_float4x4,
         viewMatrix: matrix_identity_float4x4,
+        worldFromView: matrix_identity_float4x4,
         cameraPosition: .zero, orbPositionRadius: .zero,
-        orbColorIntensity: .zero, params: .zero, lightingParams: .zero
+        orbColorIntensity: .zero, params: .zero, lightingParams: .zero,
+        depthTransformX: .zero, depthTransformY: .zero, depthParams: .zero
     )
     private var completedFrames = 0
     private var fpsWindowStart: CFTimeInterval = 0
@@ -468,6 +542,9 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
     }
     func setMesh(_ mesh: EnvironmentLightingMeshBuffers?) {
         lock.lock(); self.mesh = mesh; lock.unlock()
+    }
+    func setDepthTexture(_ texture: MTLTexture?) {
+        lock.lock(); self.denseDepthTexture = texture; lock.unlock()
     }
     func update(_ uniforms: EnvironmentLightUniforms) {
         lock.lock(); self.uniforms = uniforms; lock.unlock()
@@ -484,6 +561,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
         lock.lock()
         guard let core, let mesh else { lock.unlock(); return }
         let uniforms = self.uniforms
+        let depthTexture = self.denseDepthTexture
         lock.unlock()
         let start = CACurrentMediaTime()
         let outputTexture: MTLTexture
@@ -497,7 +575,8 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
                 commandBuffer: context.commandBuffer,
                 sourceColor: context.sourceColorTexture,
                 targetColor: outputTexture,
-                mesh: mesh, uniforms: uniforms, gbufferScale: 0.75
+                mesh: mesh, uniforms: uniforms, depthTexture: depthTexture,
+                gbufferScale: 0.75
             )
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

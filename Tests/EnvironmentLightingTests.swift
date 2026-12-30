@@ -15,7 +15,7 @@ final class EnvironmentLightingTests: XCTestCase {
     }
 
     func testEnvironmentLightUniformLayoutMatchesShader() {
-        // two float4x4 (viewProjection, viewMatrix) + five float4 fields
-        XCTAssertEqual(MemoryLayout<EnvironmentLightUniforms>.stride, 208)
+        // three float4x4 (viewProjection, viewMatrix, worldFromView) + eight float4 fields
+        XCTAssertEqual(MemoryLayout<EnvironmentLightUniforms>.stride, 320)
     }
 }

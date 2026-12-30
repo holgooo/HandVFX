@@ -14,6 +14,7 @@ struct EnvironmentLightingARView: UIViewRepresentable {
 struct EnvironmentLightingLabView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = EnvironmentLightingLabController()
+    @State private var controlsExpanded = true
 
     var body: some View {
         GeometryReader { geo in
@@ -34,11 +35,21 @@ struct EnvironmentLightingLabView: View {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 8)
-                    ScrollView {
-                        panel
+                    if controlsExpanded {
+                        ScrollView {
+                            panel
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(maxHeight: geo.size.height * 0.62)
+                    } else if controller.isLightDemoActive {
+                        Text("控制面板已隐藏 · 点右上角按钮显示")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .padding(.bottom, 6)
                     }
-                    .scrollIndicators(.hidden)
-                    .frame(maxHeight: geo.size.height * 0.62)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -58,6 +69,12 @@ struct EnvironmentLightingLabView: View {
         .preferredColorScheme(.dark)
         .task { controller.start() }
         .onDisappear { controller.stop() }
+        .onChange(of: controller.isLightDemoActive) { _, active in
+            // The orb starts at the screen centre; hide the big control panel
+            // automatically so it does not cover the light ball. The top-right
+            // button brings the controls back.
+            withAnimation(.easeInOut(duration: 0.2)) { controlsExpanded = !active }
+        }
     }
 
     private var topBar: some View {
@@ -73,11 +90,23 @@ struct EnvironmentLightingLabView: View {
                 Text("环境光 · 实景漫反射")
                     .font(.system(size: 20, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text("ARKit mesh · point light · diffuse + specular + SSR")
+                Text("ARKit mesh + LiDAR depth · point light · specular + SSR")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.72))
             }
             Spacer()
+            if controller.isLightDemoActive {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { controlsExpanded.toggle() }
+                } label: {
+                    Image(systemName: controlsExpanded ? "eye.slash" : "slider.horizontal.3")
+                        .font(.system(size: 14, weight: .bold))
+                        .frame(width: 38, height: 38)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel(controlsExpanded ? "隐藏控制面板" : "显示控制面板")
+            }
         }
     }
 
@@ -91,7 +120,7 @@ struct EnvironmentLightingLabView: View {
                     divider
                     metric(title: "环境三角面", value: "\(controller.meshTriangles)")
                 }
-                Text("固定从屏幕中央出发，拖动移动光球；初始距离会自动避让镜头中心表面，也可用滑杆调整。光滑桌面/窗会出现高光与倒影；被扫描网格遮挡的光不会穿过墙/桌。")
+                Text("固定从屏幕中央出发，拖动移动光球。光照用 LiDAR 深度覆盖整个画面，粗糙度/反射来自扫描网格分类；初始距离自动避让镜头中心表面。")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.86))
                     .multilineTextAlignment(.leading)

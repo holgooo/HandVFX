@@ -41,6 +41,12 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     private var didStart = false
     private var lastPublish: CFTimeInterval = 0
     private var didInstallPostProcess = false
+    private var denseDepthTexture: MTLTexture?
+    private var denseDepthWidth = 0
+    private var denseDepthHeight = 0
+    private var denseDepthValid = false
+    private var depthTransformX = SIMD4<Float>.zero
+    private var depthTransformY = SIMD4<Float>.zero
 
     override init() {
         let metalDevice = MTLCreateSystemDefaultDevice()
@@ -80,6 +86,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
     func stop() {
         arView.session.pause()
         arView.renderCallbacks.postProcess = nil
+        denseDepthValid = false
+        bridge.setDepthTexture(nil)
     }
 
     func captureEnvironmentAndStartLightDemo() {
@@ -149,6 +157,8 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         didInstallPostProcess = false
         bridge.setMesh(nil)
         bridge.resetStats()
+        denseDepthValid = false
+        bridge.setDepthTexture(nil)
         orbCameraPosition = SIMD3<Float>(0, 0, -Float(orbDistance))
         dragStartPosition = nil
         meshTriangles = 0
@@ -202,6 +212,7 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         let viewProjection = projection * viewMatrix
         latestProjectionX = projection.columns.0.x
         latestProjectionY = projection.columns.1.y
+        copyDenseDepth(frame: frame, orientation: orientation, viewportSize: bounds)
         // Orb position is authored in oriented view space (x right, y up,
         // -z forward), so convert it to world space with the same oriented
         // view matrix used for the G-buffer.
@@ -213,6 +224,7 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         let uniforms = EnvironmentLightUniforms(
             viewProjection: viewProjection,
             viewMatrix: viewMatrix,
+            worldFromView: cameraToWorld,
             cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
             orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.12),
             orbColorIntensity: SIMD4<Float>(0.68, 0.42, 1.0, 1.9),
@@ -220,6 +232,11 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             lightingParams: SIMD4<Float>(
                 reflectionsEnabled ? 1 : 0,
                 Float(roughnessScale), Float(reflectionStrength), 0
+            ),
+            depthTransformX: depthTransformX,
+            depthTransformY: depthTransformY,
+            depthParams: SIMD4<Float>(
+                denseDepthValid ? 1 : 0, Float(denseDepthWidth), Float(denseDepthHeight), 0
             )
         )
         bridge.update(uniforms)
@@ -271,6 +288,54 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
         return scene?.interfaceOrientation ?? .portrait
+    }
+
+    /// Copies the current LiDAR scene depth into a small R32Float texture and
+    /// computes the inverse display transform for this frame. The depth map is
+    /// in camera-sensor orientation (landscape); the inverse transform maps
+    /// normalized oriented viewport UV to normalized depth-map UV.
+    private func copyDenseDepth(frame: ARFrame, orientation: UIInterfaceOrientation, viewportSize: CGSize) {
+        guard let depthMap = frame.sceneDepth?.depthMap,
+              let device,
+              CVPixelBufferGetPixelFormatType(depthMap) == kCVPixelFormatType_DepthFloat32 else {
+            denseDepthValid = false
+            return
+        }
+        let w = CVPixelBufferGetWidth(depthMap)
+        let h = CVPixelBufferGetHeight(depthMap)
+        guard w > 0, h > 0 else { denseDepthValid = false; return }
+        if denseDepthTexture == nil || denseDepthWidth != w || denseDepthHeight != h {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .r32Float, width: w, height: h, mipmapped: false
+            )
+            descriptor.usage = [.shaderRead]
+            descriptor.storageMode = .shared
+            denseDepthTexture = device.makeTexture(descriptor: descriptor)
+            denseDepthWidth = w
+            denseDepthHeight = h
+        }
+        let display = frame.displayTransform(for: orientation, viewportSize: viewportSize)
+        guard display.isInvertible, let texture = denseDepthTexture,
+              CVPixelBufferLockBaseAddress(depthMap, .readOnly) == kCVReturnSuccess else {
+            denseDepthValid = false
+            return
+        }
+        defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(depthMap) else {
+            denseDepthValid = false
+            return
+        }
+        let inv = display.inverted()
+        texture.replace(
+            region: MTLRegionMake2D(0, 0, w, h),
+            mipmapLevel: 0,
+            withBytes: base,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(depthMap)
+        )
+        depthTransformX = SIMD4<Float>(Float(inv.a), Float(inv.c), Float(inv.tx), 0)
+        depthTransformY = SIMD4<Float>(Float(inv.b), Float(inv.d), Float(inv.ty), 0)
+        bridge.setDepthTexture(texture)
+        denseDepthValid = true
     }
 
     /// Reads the LiDAR depth at the centre of the camera image. The depth map

@@ -13,7 +13,8 @@ struct EnvironmentMesh {
     var normals: [SIMD3<Float>] = []
     /// x = perceived roughness (0 mirror, 1 diffuse), y = F0 (specular
     /// reflectance), z = whether screen-space environment reflection is
-    /// allowed (0 for glass/walls where SSR produces wrong duplicates).
+    /// allowed (0 for glass/walls where SSR produces wrong duplicates),
+    /// w = diffuse response (glass barely scatters diffuse light).
     var materials: [SIMD4<Float>] = []
     var indices: [UInt32] = []
 
@@ -79,7 +80,7 @@ struct EnvironmentMesh {
 
     var triangleCount: Int { indices.count / 3 }
 
-    private static let defaultMaterial = SIMD4<Float>(0.65, 0.04, 1, 0)
+    private static let defaultMaterial = SIMD4<Float>(0.65, 0.04, 1, 0.7)
 
     /// ARKit's semantic reconstruction gives us a coarse material hint. These
     /// values are deliberately conservative: ARKit classification is noisy,
@@ -88,20 +89,20 @@ struct EnvironmentMesh {
     private static func material(for classification: ARMeshClassification) -> SIMD4<Float> {
         switch classification {
         case .table:
-            return SIMD4<Float>(0.27, 0.045, 1, 0)
+            return SIMD4<Float>(0.27, 0.045, 1, 0.9)
         case .floor:
-            return SIMD4<Float>(0.44, 0.04, 1, 0)
+            return SIMD4<Float>(0.44, 0.04, 1, 0.85)
         case .seat:
-            return SIMD4<Float>(0.62, 0.04, 1, 0)
+            return SIMD4<Float>(0.62, 0.04, 1, 0.8)
         case .window:
             // Glass: keep the sharp GGX highlight and analytic orb glint, but
             // skip SSR — the camera already sees through the window and the
             // screen-space trace would duplicate the outdoor scene.
-            return SIMD4<Float>(0.09, 0.06, 0, 0)
+            return SIMD4<Float>(0.09, 0.06, 0, 0.15)
         case .wall, .ceiling:
-            return SIMD4<Float>(0.88, 0.035, 0, 0)
+            return SIMD4<Float>(0.88, 0.035, 0, 0.6)
         case .door:
-            return SIMD4<Float>(0.55, 0.04, 1, 0)
+            return SIMD4<Float>(0.55, 0.04, 1, 0.85)
         case .none:
             return defaultMaterial
         @unknown default:
