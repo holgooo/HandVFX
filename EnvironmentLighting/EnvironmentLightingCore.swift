@@ -25,6 +25,15 @@ struct EnvironmentLightUniforms {
     var depthTransformY: SIMD4<Float>
     /// x = dense depth valid, y = depth texture width, z = depth texture height.
     var depthParams: SIMD4<Float>
+    /// Dynamic firework lights: xyz = world position, colour.w = intensity.
+    var fireworkPos0: SIMD4<Float> = .zero
+    var fireworkColor0: SIMD4<Float> = .zero
+    var fireworkPos1: SIMD4<Float> = .zero
+    var fireworkColor1: SIMD4<Float> = .zero
+    var fireworkPos2: SIMD4<Float> = .zero
+    var fireworkColor2: SIMD4<Float> = .zero
+    /// x = target width (px), y = target height (px), z = aspect, w = overlay active.
+    var frameParams: SIMD4<Float> = .zero
 }
 
 struct EnvironmentLightingMeshBuffers {
@@ -34,6 +43,16 @@ struct EnvironmentLightingMeshBuffers {
     let materials: MTLBuffer
     let indices: MTLBuffer
     let indexCount: Int
+}
+
+/// Instance buffer for the procedural firework overlay. Smoke instances come
+/// first, then sparks/marker/glow/flash, so the overlay pass can draw smoke
+/// before the additive-looking sparks.
+struct FireworkOverlayBuffers {
+    let particleBuffer: MTLBuffer
+    let smokeCount: Int
+    let otherCount: Int
+    let enabled: Bool
 }
 
 enum EnvironmentLightShaderSource {
@@ -52,6 +71,13 @@ enum EnvironmentLightShaderSource {
         float4 depthTransformX;
         float4 depthTransformY;
         float4 depthParams;
+        float4 fireworkPos0;
+        float4 fireworkColor0;
+        float4 fireworkPos1;
+        float4 fireworkColor1;
+        float4 fireworkPos2;
+        float4 fireworkColor2;
+        float4 frameParams;
     };
     struct EnvMeshOut {
         float4 position [[position]];
@@ -137,7 +163,8 @@ enum EnvironmentLightShaderSource {
     static float3 env_ssr(
         float3 P, float3 R, float3 N, float4x4 viewProjection, float4x4 viewMatrix,
         texture2d<float> gPosition, texture2d<float> gNormal,
-        texture2d<float> sourceColor, sampler s
+        texture2d<float> sourceColor, texture2d<float> overlay,
+        float overlayEnabled, sampler s
     ) {
         float t = 0.05;
         const int steps = 20;
@@ -159,6 +186,10 @@ enum EnvironmentLightShaderSource {
                     float3 hitN = normalize(gNormal.sample(s, uv).xyz + float3(0.0001));
                     if (dot(hitN, R) < -0.02) {
                         float3 color = saturate(sourceColor.sample(s, uv).rgb);
+                        if (overlayEnabled > 0.5) {
+                            float4 ov = overlay.sample(s, uv);
+                            color = color * (1.0 - saturate(ov.a)) + ov.rgb;
+                        }
                         float2 edge = smoothstep(float2(0.0), float2(0.06), uv)
                                     * smoothstep(float2(0.0), float2(0.06), 1.0 - uv);
                         return color * edge.x * edge.y;
@@ -228,6 +259,7 @@ enum EnvironmentLightShaderSource {
         texture2d<float> gPosition [[texture(2)]],
         texture2d<float> gMaterial [[texture(3)]],
         texture2d<float> depthMap [[texture(4)]],
+        texture2d<float> overlayMap [[texture(5)]],
         constant EnvUniforms& u [[buffer(1)]]
     ) {
         float2 uv = clamp(in.uv, float2(0.001), float2(0.999));
@@ -320,6 +352,7 @@ enum EnvironmentLightShaderSource {
         float reflectionsEnabled = step(0.5, u.lightingParams.x);
         float roughnessScale = u.lightingParams.y;
         float reflectionStrength = u.lightingParams.z;
+        float overlayEnabled = step(0.5, u.frameParams.w);
 
         // Point-light diffuse on scanned surfaces. Live camera pixels are an
         // approximate albedo (no material scan yet). The distance term is
@@ -370,6 +403,43 @@ enum EnvironmentLightShaderSource {
                 result += orbColor * (intensity * atten * contact * lightVis * NdotL * spec);
             }
 
+            // Dynamic firework lights (warm base, golden column, pale crown):
+            // the same diffuse/GGX model as the orb, with dense-depth shadows
+            // for each light. No analytic sphere mirror for these lights.
+            float3 fwPos[3] = { u.fireworkPos0.xyz, u.fireworkPos1.xyz, u.fireworkPos2.xyz };
+            float4 fwCol[3] = { u.fireworkColor0, u.fireworkColor1, u.fireworkColor2 };
+            for (int li = 0; li < 3; li++) {
+                if (fwCol[li].w <= 0.001) { continue; }
+                float3 fwL = fwPos[li] - P;
+                float fwDist = length(fwL);
+                float3 fwLdir = fwL / max(fwDist, 0.001);
+                float fwNdotL = max(dot(N, fwLdir), 0.0);
+                if (fwNdotL <= 0.001) { continue; }
+                float fwAtten = 1.0 / max(0.35, 0.45 + fwDist * fwDist);
+                float fwVis = 1.0;
+                if (denseValid) {
+                    fwVis = env_light_visibility_dense(P, fwPos[li], u, depthMap, envDepthSampler);
+                }
+                float3 fwRadiance = fwCol[li].rgb * (fwCol[li].w * fwAtten * fwVis);
+                result += albedo * fwRadiance * (fwNdotL * diffuseScale);
+                if (reflectionsEnabled > 0.5) {
+                    float3 H = normalize(fwLdir + V);
+                    float NdotH = max(dot(N, H), 0.0);
+                    float VdotH = max(dot(V, H), 0.0);
+                    float a = roughness * roughness;
+                    float a2 = a * a;
+                    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+                    float D = a2 / (3.14159265 * denom * denom + 1e-5);
+                    float k = (roughness + 1.0);
+                    k = k * k / 8.0;
+                    float G = (fwNdotL / (fwNdotL * (1.0 - k) + k + 1e-5))
+                            * (NdotV / (NdotV * (1.0 - k) + k + 1e-5));
+                    float F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
+                    float spec = D * G * F / (4.0 * NdotV * fwNdotL + 0.001);
+                    result += fwRadiance * (fwNdotL * spec);
+                }
+            }
+
             // Environment reflection (screen-space) + analytic orb mirror.
             float gloss = 1.0 - roughness;
             if (reflectionsEnabled > 0.5 && gloss > 0.4 && NdotV > 0.01) {
@@ -378,7 +448,7 @@ enum EnvironmentLightShaderSource {
                 if (mat.z > 0.5) {
                     // Non-metal F0 is only ~4%, so boost the (LDR) room image
                     // to keep the screen-space reflection visible on tabletops.
-                    reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, gNormal, sourceColor, envLinear) * 2.4;
+                    reflected = env_ssr(P, R, N, u.viewProjection, u.viewMatrix, gPosition, gNormal, sourceColor, overlayMap, overlayEnabled, envLinear) * 2.4;
                 }
                 reflected += env_orb_reflection(P, R, orb, orbRadius, orbColor, intensity);
                 float fresnel = f0 + (1.0 - f0) * pow(1.0 - NdotV, 5.0);
@@ -430,7 +500,125 @@ enum EnvironmentLightShaderSource {
             result = mix(saturate(result), saturate(ball), body * 0.95);
             result += orbColor * halo * (1.0 - body) * (1.0 - smoothstep(0.02, 1.0, rr * 0.9));
         }
+        if (overlayEnabled > 0.5) {
+            float4 ov = overlayMap.sample(envLinear, uv);
+            float ovA = saturate(ov.a);
+            result = result * (1.0 - ovA) + ov.rgb;
+        }
         return half4(half3(saturate(result)), 1.0h);
+    }
+
+    // MARK: - Procedural firework overlay
+    struct FWParticle {
+        float3 position;
+        float3 velocity;
+        float4 color;
+        float size;
+        float kind;
+        float age;
+        float life;
+    };
+    struct FWOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+        float kind;
+        float viewDepth;
+        float age;
+        float life;
+    };
+    vertex FWOut fw_particle_vertex(
+        uint vid [[vertex_id]],
+        uint instanceId [[instance_id]],
+        const device FWParticle* particles [[buffer(0)]],
+        constant EnvUniforms& u [[buffer(1)]]
+    ) {
+        FWParticle p = particles[instanceId];
+        FWOut out;
+        float4 clipP = u.viewProjection * float4(p.position, 1.0);
+        // Only sparks (0) and embers (2) get a velocity-stretched trail.
+        float trail = (p.kind < 0.5 || (p.kind > 1.5 && p.kind < 2.5)) ? 1.0 : 0.0;
+        float4 clipQ = u.viewProjection * float4(p.position - p.velocity * 0.03 * trail, 1.0);
+        float aspect = max(u.frameParams.z, 0.01);
+        float2 ndcP = clipP.xy / max(clipP.w, 0.001);
+        float2 ndcQ = clipQ.xy / max(clipQ.w, 0.001);
+        float2 d = (ndcP - ndcQ) * float2(aspect, 1.0);
+        float len = length(d);
+        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001));
+        float2 dir = len > 0.0001 ? d / len : float2(1.0, 0.0);
+        float2 perp = float2(-dir.y, dir.x);
+        const float2 corners[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(-1.0, 1.0), float2(1.0, -1.0), float2(1.0, 1.0)
+        };
+        float2 corner = corners[vid % 6];
+        float2 centerA = ndcP * float2(aspect, 1.0);
+        float2 posA = centerA - dir * (len * 0.5)
+                    + dir * (corner.x * (len * 0.5 + halfW))
+                    + perp * (corner.y * halfW);
+        float2 posNdc = posA * float2(1.0 / aspect, 1.0);
+        out.position = float4(posNdc * clipP.w, clipP.z, clipP.w);
+        out.uv = corner;
+        out.color = p.color;
+        out.kind = p.kind;
+        out.viewDepth = clipP.w;
+        out.age = p.age;
+        out.life = p.life;
+        return out;
+    }
+    fragment half4 fw_particle_fragment(
+        FWOut in [[stage_in]],
+        texture2d<float> depthMap [[texture(0)]],
+        constant EnvUniforms& u [[buffer(1)]]
+    ) {
+        float kind = in.kind;
+        float2 uv = in.uv;
+        float t = saturate(in.age / max(in.life, 0.001));
+        float fade = pow(max(1.0 - t, 0.0), 0.7);
+        float3 rgb;
+        float alpha;
+        if (kind < 0.5 || (kind > 1.5 && kind < 2.5)) {
+            // Spark / ember: soft streak; glitter twinkles with age.
+            float fall = exp(-(uv.x * uv.x * 1.4 + uv.y * uv.y * 5.0));
+            fall *= 1.0 - smoothstep(0.75, 1.0, abs(uv.x));
+            float twinkle = 0.7 + 0.3 * sin(in.age * 55.0 + in.color.r * 40.0 + in.color.b * 17.0);
+            rgb = in.color.rgb * (in.color.w * fall * fade * twinkle);
+            alpha = saturate(fall * fade * 0.9);
+        } else if (kind < 1.5) {
+            // Smoke puff: soft, slightly lumpy disc.
+            float r = length(uv);
+            float fall = exp(-r * r * 3.2) * (1.0 - smoothstep(0.72, 1.0, r));
+            float n = 0.72 + 0.28 * sin(uv.x * 7.3 + in.age * 1.7 + 1.7) * sin(uv.y * 6.1 + 2.3);
+            float a = saturate(fall * in.color.w * fade * n);
+            rgb = in.color.rgb * a;
+            alpha = a;
+        } else if (kind < 3.5) {
+            // Ground marker: glowing ring + centre dot.
+            float r = length(uv);
+            float ring = smoothstep(0.95, 0.86, r) * (1.0 - smoothstep(0.70, 0.80, r));
+            float dotc = exp(-r * r * 18.0);
+            float a = saturate(ring * 0.85 + dotc);
+            rgb = in.color.rgb * (in.color.w * a);
+            alpha = a;
+        } else {
+            // Base glow / ignition flash: soft warm halo.
+            float r = length(uv);
+            float fall = exp(-r * r * 4.0) * (1.0 - smoothstep(0.75, 1.0, r));
+            float a = saturate(fall * in.color.w * fade);
+            rgb = in.color.rgb * a;
+            alpha = a * 0.8;
+        }
+        // Real objects occlude sparks/embers/smoke via the dense LiDAR depth.
+        if (u.depthParams.x > 0.5 && kind < 2.5) {
+            float2 screenUV = in.position.xy / max(u.frameParams.xy, float2(1.0));
+            float2 imgUV = float2(
+                dot(u.depthTransformX.xyz, float3(screenUV, 1.0)),
+                dot(u.depthTransformY.xyz, float3(screenUV, 1.0))
+            );
+            float d = depthMap.sample(envDepthSampler, clamp(imgUV, float2(0.0), float2(1.0))).r;
+            if (d > 0.08 && d < 8.0 && in.viewDepth > d + 0.03) { discard_fragment(); }
+        }
+        return half4(half3(rgb), alpha);
     }
     """
 }
@@ -443,12 +631,15 @@ final class EnvironmentLightingCore {
     private let shadeVertexFunction: MTLFunction
     private let shadeFragmentFunction: MTLFunction
     private var shadePipelines: [UInt: MTLRenderPipelineState] = [:]
+    private let fireworkPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private var gNormal: MTLTexture?
     private var gPosition: MTLTexture?
     private var gMaterial: MTLTexture?
     private var gDepth: MTLTexture?
     private var gSize = (width: 0, height: 0)
+    private var overlayTexture: MTLTexture?
+    private var overlaySize = (width: 0, height: 0)
 
     init(device: MTLDevice) throws {
         self.device = device
@@ -469,6 +660,18 @@ final class EnvironmentLightingCore {
         meshPipeline = try device.makeRenderPipelineState(descriptor: meshDescriptor)
         shadeVertexFunction = try function("env_fullscreen_vertex")
         shadeFragmentFunction = try function("env_shade_fragment")
+        let fireworkDescriptor = MTLRenderPipelineDescriptor()
+        fireworkDescriptor.vertexFunction = try function("fw_particle_vertex")
+        fireworkDescriptor.fragmentFunction = try function("fw_particle_fragment")
+        fireworkDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
+        fireworkDescriptor.colorAttachments[0].isBlendingEnabled = true
+        fireworkDescriptor.colorAttachments[0].sourceRGBBlendFactor = .one
+        fireworkDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        fireworkDescriptor.colorAttachments[0].rgbBlendOperation = .add
+        fireworkDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        fireworkDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        fireworkDescriptor.colorAttachments[0].alphaBlendOperation = .add
+        fireworkPipeline = try device.makeRenderPipelineState(descriptor: fireworkDescriptor)
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
         depthDescriptor.isDepthWriteEnabled = true
@@ -487,6 +690,7 @@ final class EnvironmentLightingCore {
         mesh: EnvironmentLightingMeshBuffers,
         uniforms: EnvironmentLightUniforms,
         depthTexture: MTLTexture?,
+        overlay: FireworkOverlayBuffers?,
         gbufferScale: CGFloat = 0.5
     ) throws {
         let width = targetColor.width, height = targetColor.height
@@ -507,6 +711,18 @@ final class EnvironmentLightingCore {
         }
         guard let gNormal, let gPosition, let gMaterial, let gDepth else { throw SplatRenderError.texture }
         var mutableUniforms = uniforms
+        let overlaySmoke = overlay?.smokeCount ?? 0
+        let overlayOther = overlay?.otherCount ?? 0
+        let overlayActive = (overlay?.enabled ?? false) && (overlaySmoke + overlayOther) > 0
+        if overlayActive {
+            if overlayTexture == nil || overlaySize.width != width || overlaySize.height != height {
+                overlayTexture = makeColorTarget(width: width, height: height)
+                overlaySize = (width, height)
+            }
+        }
+        mutableUniforms.frameParams = SIMD4<Float>(
+            Float(width), Float(height), Float(width) / Float(height), overlayActive ? 1 : 0
+        )
         let meshPass = MTLRenderPassDescriptor()
         meshPass.colorAttachments[0].texture = gNormal
         meshPass.colorAttachments[0].loadAction = .clear
@@ -537,6 +753,33 @@ final class EnvironmentLightingCore {
         )
         meshEncoder.endEncoding()
 
+        if overlayActive, let overlay, let overlayTexture {
+            let overlayPass = MTLRenderPassDescriptor()
+            overlayPass.colorAttachments[0].texture = overlayTexture
+            overlayPass.colorAttachments[0].loadAction = .clear
+            overlayPass.colorAttachments[0].storeAction = .store
+            overlayPass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            guard let overlayEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: overlayPass) else { return }
+            overlayEncoder.setRenderPipelineState(fireworkPipeline)
+            overlayEncoder.setVertexBuffer(overlay.particleBuffer, offset: 0, index: 0)
+            overlayEncoder.setVertexBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
+            overlayEncoder.setFragmentTexture(depthTexture ?? gPosition, index: 0)
+            overlayEncoder.setFragmentBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
+            if overlaySmoke > 0 {
+                overlayEncoder.drawPrimitives(
+                    type: .triangle, vertexStart: 0, vertexCount: 6,
+                    instanceCount: overlaySmoke, baseInstance: 0
+                )
+            }
+            if overlayOther > 0 {
+                overlayEncoder.drawPrimitives(
+                    type: .triangle, vertexStart: 0, vertexCount: 6,
+                    instanceCount: overlayOther, baseInstance: overlaySmoke
+                )
+            }
+            overlayEncoder.endEncoding()
+        }
+
         let shadePass = MTLRenderPassDescriptor()
         shadePass.colorAttachments[0].texture = targetColor
         shadePass.colorAttachments[0].loadAction = .clear
@@ -552,6 +795,7 @@ final class EnvironmentLightingCore {
         // When no dense depth is available the flag in depthParams disables it;
         // still bind a valid float texture so argument validation is happy.
         shadeEncoder.setFragmentTexture(depthTexture ?? gPosition, index: 4)
+        shadeEncoder.setFragmentTexture(overlayActive ? overlayTexture : gPosition, index: 5)
         shadeEncoder.setFragmentBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
         shadeEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         shadeEncoder.endEncoding()
@@ -585,6 +829,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
     private var core: EnvironmentLightingCore?
     private var mesh: EnvironmentLightingMeshBuffers?
     private var denseDepthTexture: MTLTexture?
+    private var fireworkOverlay: FireworkOverlayBuffers?
     private var uniforms = EnvironmentLightUniforms(
         viewProjection: matrix_identity_float4x4,
         viewMatrix: matrix_identity_float4x4,
@@ -609,6 +854,9 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
     func setDepthTexture(_ texture: MTLTexture?) {
         lock.lock(); self.denseDepthTexture = texture; lock.unlock()
     }
+    func setFirework(_ overlay: FireworkOverlayBuffers?) {
+        lock.lock(); self.fireworkOverlay = overlay; lock.unlock()
+    }
     func update(_ uniforms: EnvironmentLightUniforms) {
         lock.lock(); self.uniforms = uniforms; lock.unlock()
     }
@@ -625,6 +873,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
         guard let core, let mesh else { lock.unlock(); return }
         let uniforms = self.uniforms
         let depthTexture = self.denseDepthTexture
+        let fireworkOverlay = self.fireworkOverlay
         lock.unlock()
         let start = CACurrentMediaTime()
         let outputTexture: MTLTexture
@@ -639,6 +888,7 @@ final class EnvironmentLightingBridge: @unchecked Sendable {
                 sourceColor: context.sourceColorTexture,
                 targetColor: outputTexture,
                 mesh: mesh, uniforms: uniforms, depthTexture: depthTexture,
+                overlay: fireworkOverlay,
                 gbufferScale: 0.75
             )
         } catch {

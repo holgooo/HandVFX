@@ -12,10 +12,17 @@ final class EnvironmentLightingTests: XCTestCase {
         XCTAssertNotNil(library.makeFunction(name: "env_mesh_fragment"))
         XCTAssertNotNil(library.makeFunction(name: "env_fullscreen_vertex"))
         XCTAssertNotNil(library.makeFunction(name: "env_shade_fragment"))
+        XCTAssertNotNil(library.makeFunction(name: "fw_particle_vertex"))
+        XCTAssertNotNil(library.makeFunction(name: "fw_particle_fragment"))
     }
 
     func testEnvironmentLightUniformLayoutMatchesShader() {
-        // three float4x4 (viewProjection, viewMatrix, worldFromView) + eight float4 fields
-        XCTAssertEqual(MemoryLayout<EnvironmentLightUniforms>.stride, 320)
+        // 3 float4x4 + 17 float4 fields (incl. 3 firework lights and frameParams)
+        XCTAssertEqual(MemoryLayout<EnvironmentLightUniforms>.stride, 432)
+    }
+
+    func testFireworkParticleLayoutMatchesShader() {
+        // float3 position, float3 velocity, float4 color, 4 floats = 64 bytes
+        XCTAssertEqual(MemoryLayout<FireworkParticle>.stride, 64)
     }
 }

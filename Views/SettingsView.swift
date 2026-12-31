@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showSplatLab = false
     @State private var showSplatARLab = false
     @State private var showEnvironmentLab = false
+    @State private var showFireworksLab = false
 
     var body: some View {
         ZStack {
@@ -64,6 +65,11 @@ struct SettingsView: View {
             model.resumeCameraAfterExclusiveFeature()
         }) {
             EnvironmentLightingLabView()
+        }
+        .fullScreenCover(isPresented: $showFireworksLab, onDismiss: {
+            model.resumeCameraAfterExclusiveFeature()
+        }) {
+            FireworksLabView()
         }
     }
 
@@ -297,6 +303,21 @@ struct SettingsView: View {
             .buttonStyle(VFXCapsuleButtonStyle(filled: false))
             .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
             Text("第1步环境光验证：先扫描房间网格，再让一个世界空间里的点光源移动，用扫描法线/深度计算真实表面的漫反射与遮挡。")
+                .font(.system(size: 11))
+                .foregroundStyle(VFXTheme.textSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if model.suspendCameraForExclusiveFeature() {
+                    showFireworksLab = true
+                }
+            } label: {
+                Label("AR 烟花（先扫描环境）", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VFXCapsuleButtonStyle(filled: false))
+            .disabled(model.isRecording || model.isPreparingRecording || model.isFinalizing)
+            Text("扫描房间后拖动画面中的黄色地面落点，点击「烟花播放」释放喷泉烟花；烟花的光会动态照亮真实桌面/墙面并产生阴影与反射。")
                 .font(.system(size: 11))
                 .foregroundStyle(VFXTheme.textSecondary)
                 .lineSpacing(2)

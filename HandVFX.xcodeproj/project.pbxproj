@@ -49,12 +49,15 @@
 		952E36667A8384CD01C63CBC /* EnvironmentLightingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48355B3DF81D32E5BE0154F6 /* EnvironmentLightingCore.swift */; };
 		F11E7A834F09C7A4DADA0749 /* EnvironmentLightingLabController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1BC4250FFE927845AFDEC43 /* EnvironmentLightingLabController.swift */; };
 		133281C1DF4CE00B63881C03 /* EnvironmentMesh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A1AFE5A16403454F90E1AD /* EnvironmentMesh.swift */; };
+		B173CE245D533F18BD54D849 /* FireworkSimulation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A36EBD01735A6BE67B36514A /* FireworkSimulation.swift */; };
+		BC32E0C8F2E41B089FB1511D /* FireworksLabController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04FC7126D1EDFE1859AE0F45 /* FireworksLabController.swift */; };
 		67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */; };
 		5515F5F9D1A4D53AC98D26D6 /* ChristmasARContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BBC9F46C03AA19A3AA95F1A /* ChristmasARContainerView.swift */; };
 		AFFE769B135F3A92C8132782 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD888FA5792A0BCA2D190CB /* Components.swift */; };
 		7C7028A2411D45B48E26028C /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA740B9DCFC6E076A63BECC9 /* DiagnosticsView.swift */; };
 		4186DAF71279C3AFCFA9EFE1 /* EffectLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A6B3830E7F7CB843D4F3290 /* EffectLibraryView.swift */; };
 		CB2103C9BD9B5413BFDB6047 /* EnvironmentLightingLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A606528BC70CCED65F642591 /* EnvironmentLightingLabView.swift */; };
+		7215A2A623E3AB8C8E5E9B03 /* FireworksLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74CD98BEF58B8F53965F55BC /* FireworksLabView.swift */; };
 		0387F44AAF5C268EA936463C /* HollowPurpleDebugOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE87F4DA511D043644AEB5D /* HollowPurpleDebugOverlay.swift */; };
 		24C48A03135E1AB1959814F3 /* ImportConfirmationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4873AE03F0CE1725CA10ACA /* ImportConfirmationView.swift */; };
 		7F399F28A27C6205A6B22349 /* ModelLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F279D7B5CC384B35AC9F227D /* ModelLibraryView.swift */; };
@@ -73,6 +76,7 @@
 		A3953C04342CCADAAA6AC06C /* DepthFrameSamplerTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = F346343CE135A69A50EB9DA1 /* DepthFrameSamplerTests.swift */; };
 		674F9B2E3D8E1FD1013B5E95 /* EffectRepositoryTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 6BE7F1C2AF7D0151AE8B4529 /* EffectRepositoryTests.swift */; };
 		AEB69A7545AE6A5FFD7865B5 /* EnvironmentLightingTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 3B5DC3B58DBF77031DA71C6D /* EnvironmentLightingTests.swift */; };
+		4F6327BB5EB25A362FDC1758 /* FireworkSimulationTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 680E5D74013E737A5FF675E3 /* FireworkSimulationTests.swift */; };
 		104E16577DCD308E678E5D04 /* GestureStateMachineTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 09CD506093FF961F218EC86B /* GestureStateMachineTests.swift */; };
 		FF493DC9A7F38DF56DA90877 /* HollowPurpleStateMachineTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 44FCF90F610F5931C3F594C7 /* HollowPurpleStateMachineTests.swift */; };
 		4FBB5FCD0FB4089FFAA995F7 /* ManifestTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = F5D77520E215A09AE4E84096 /* ManifestTests.swift */; };
@@ -136,12 +140,15 @@
 		48355B3DF81D32E5BE0154F6 /* EnvironmentLightingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentLightingCore.swift; sourceTree = "<group>"; };
 		C1BC4250FFE927845AFDEC43 /* EnvironmentLightingLabController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentLightingLabController.swift; sourceTree = "<group>"; };
 		A8A1AFE5A16403454F90E1AD /* EnvironmentMesh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentMesh.swift; sourceTree = "<group>"; };
+		A36EBD01735A6BE67B36514A /* FireworkSimulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireworkSimulation.swift; sourceTree = "<group>"; };
+		04FC7126D1EDFE1859AE0F45 /* FireworksLabController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireworksLabController.swift; sourceTree = "<group>"; };
 		0B2604EF3CC9007FCE8219EE /* CameraHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraHomeView.swift; sourceTree = "<group>"; };
 		3BBC9F46C03AA19A3AA95F1A /* ChristmasARContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARContainerView.swift; sourceTree = "<group>"; };
 		4DD888FA5792A0BCA2D190CB /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		DA740B9DCFC6E076A63BECC9 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		8A6B3830E7F7CB843D4F3290 /* EffectLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectLibraryView.swift; sourceTree = "<group>"; };
 		A606528BC70CCED65F642591 /* EnvironmentLightingLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentLightingLabView.swift; sourceTree = "<group>"; };
+		74CD98BEF58B8F53965F55BC /* FireworksLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireworksLabView.swift; sourceTree = "<group>"; };
 		1AE87F4DA511D043644AEB5D /* HollowPurpleDebugOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HollowPurpleDebugOverlay.swift; sourceTree = "<group>"; };
 		C4873AE03F0CE1725CA10ACA /* ImportConfirmationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportConfirmationView.swift; sourceTree = "<group>"; };
 		F279D7B5CC384B35AC9F227D /* ModelLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLibraryView.swift; sourceTree = "<group>"; };
@@ -160,6 +167,7 @@
 		F346343CE135A69A50EB9DA1 /* DepthFrameSamplerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthFrameSamplerTests.swift; sourceTree = "<group>"; };
 		6BE7F1C2AF7D0151AE8B4529 /* EffectRepositoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectRepositoryTests.swift; sourceTree = "<group>"; };
 		3B5DC3B58DBF77031DA71C6D /* EnvironmentLightingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentLightingTests.swift; sourceTree = "<group>"; };
+		680E5D74013E737A5FF675E3 /* FireworkSimulationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireworkSimulationTests.swift; sourceTree = "<group>"; };
 		09CD506093FF961F218EC86B /* GestureStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureStateMachineTests.swift; sourceTree = "<group>"; };
 		44FCF90F610F5931C3F594C7 /* HollowPurpleStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HollowPurpleStateMachineTests.swift; sourceTree = "<group>"; };
 		F5D77520E215A09AE4E84096 /* ManifestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestTests.swift; sourceTree = "<group>"; };
@@ -190,7 +198,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		518DA81DB9B99529C0C0AEBE = {isa = PBXGroup; children = (D1D0524B025E57AFFF263442, E50F13E9B62B6AD88DB9F12B, DA7255AF16C89488707618E1, D9EE146D61DB24F0808A7F5E, 09888FD54F2624FD06471817, E52031518F082EF24063321C, 231D2344FB39F153CAA4B576, A1C86A29E589D48EC70B6A32, 387E614B1BE25DBF97F1DA82, 08E02B2E263324171A315427, 284162AC06FBFB6458D13476, 1ACB204CD780E08B7D1B04BB, 38DF21AEF4612506D6BE5CBE, 887A6F90336FF23D95C3914B, 74C0354F987B4FC0FDE2C044, 2F3A6B1E78F896718625FF06, ); sourceTree = "<group>"; };
+		518DA81DB9B99529C0C0AEBE = {isa = PBXGroup; children = (D1D0524B025E57AFFF263442, E50F13E9B62B6AD88DB9F12B, DA7255AF16C89488707618E1, D9EE146D61DB24F0808A7F5E, 09888FD54F2624FD06471817, E52031518F082EF24063321C, 231D2344FB39F153CAA4B576, A1C86A29E589D48EC70B6A32, 387E614B1BE25DBF97F1DA82, 08E02B2E263324171A315427, 284162AC06FBFB6458D13476, 1ACB204CD780E08B7D1B04BB, E0833502B827B6899B6D91E1, 38DF21AEF4612506D6BE5CBE, 887A6F90336FF23D95C3914B, 74C0354F987B4FC0FDE2C044, 2F3A6B1E78F896718625FF06, ); sourceTree = "<group>"; };
 		D1D0524B025E57AFFF263442 /* App */ = {isa = PBXGroup; children = (FEB2CCB0DDB87F311E02D345, E5D4AACE0CC9675067AAC97E, 4B2374BA37A197A909DFEA7B, DD03C98D41B07966DB2AE25D, 4787BC45F75D063728459A2E,); path = App; sourceTree = "<group>"; };
 		E50F13E9B62B6AD88DB9F12B /* Camera */ = {isa = PBXGroup; children = (53159CB887DA82085A38BE80,); path = Camera; sourceTree = "<group>"; };
 		DA7255AF16C89488707618E1 /* Tracking */ = {isa = PBXGroup; children = (0E16A4E4613117B3C3583619, A208D8F0116BB37E76F58A06,); path = Tracking; sourceTree = "<group>"; };
@@ -203,9 +211,10 @@
 		08E02B2E263324171A315427 /* ChristmasAR */ = {isa = PBXGroup; children = (A4878F3618ED10FD7C0FBF7A, 89714379A81864C512910CD9, 0BB1C86972D877CF75CA84B6,); path = ChristmasAR; sourceTree = "<group>"; };
 		284162AC06FBFB6458D13476 /* Splat */ = {isa = PBXGroup; children = (B8BF756851E31D7B3450E06F, C304BC3F570A9F6A2BEED221, A040E22EE3BCFDA5F07084A6, E6C743E2E806902156644C84, E67BCAF4B831DBC3F45CAF68,); path = Splat; sourceTree = "<group>"; };
 		1ACB204CD780E08B7D1B04BB /* EnvironmentLighting */ = {isa = PBXGroup; children = (48355B3DF81D32E5BE0154F6, C1BC4250FFE927845AFDEC43, A8A1AFE5A16403454F90E1AD,); path = EnvironmentLighting; sourceTree = "<group>"; };
-		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, A606528BC70CCED65F642591, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 50ED1D15375041712FE2684A, 5FF35A4E009157104D3634B3, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
+		E0833502B827B6899B6D91E1 /* Fireworks */ = {isa = PBXGroup; children = (A36EBD01735A6BE67B36514A, 04FC7126D1EDFE1859AE0F45,); path = Fireworks; sourceTree = "<group>"; };
+		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, A606528BC70CCED65F642591, 74CD98BEF58B8F53965F55BC, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 50ED1D15375041712FE2684A, 5FF35A4E009157104D3634B3, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
-		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, 6BE7F1C2AF7D0151AE8B4529, 3B5DC3B58DBF77031DA71C6D, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, F5516C80BD38EB323E82E5F9, ); path = Tests; sourceTree = "<group>"; };
+		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, 6BE7F1C2AF7D0151AE8B4529, 3B5DC3B58DBF77031DA71C6D, 680E5D74013E737A5FF675E3, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, F5516C80BD38EB323E82E5F9, ); path = Tests; sourceTree = "<group>"; };
 		2F3A6B1E78F896718625FF06 /* Products */ = {isa = PBXGroup; children = (84337AD8D27FCD69AF2C4FC2 /* HandVFX.app */, DFDED23FA58339F9273F6C84 /* HandVFXTests.xctest */); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -351,12 +360,15 @@
 				952E36667A8384CD01C63CBC /* EnvironmentLightingCore.swift in Sources */,
 				F11E7A834F09C7A4DADA0749 /* EnvironmentLightingLabController.swift in Sources */,
 				133281C1DF4CE00B63881C03 /* EnvironmentMesh.swift in Sources */,
+				B173CE245D533F18BD54D849 /* FireworkSimulation.swift in Sources */,
+				BC32E0C8F2E41B089FB1511D /* FireworksLabController.swift in Sources */,
 				67B7942C897A17AE24215E05 /* CameraHomeView.swift in Sources */,
 				5515F5F9D1A4D53AC98D26D6 /* ChristmasARContainerView.swift in Sources */,
 				AFFE769B135F3A92C8132782 /* Components.swift in Sources */,
 				7C7028A2411D45B48E26028C /* DiagnosticsView.swift in Sources */,
 				4186DAF71279C3AFCFA9EFE1 /* EffectLibraryView.swift in Sources */,
 				CB2103C9BD9B5413BFDB6047 /* EnvironmentLightingLabView.swift in Sources */,
+				7215A2A623E3AB8C8E5E9B03 /* FireworksLabView.swift in Sources */,
 				0387F44AAF5C268EA936463C /* HollowPurpleDebugOverlay.swift in Sources */,
 				24C48A03135E1AB1959814F3 /* ImportConfirmationView.swift in Sources */,
 				7F399F28A27C6205A6B22349 /* ModelLibraryView.swift in Sources */,
@@ -379,6 +391,7 @@
 				A3953C04342CCADAAA6AC06C /* DepthFrameSamplerTests.swift in Sources */,
 				674F9B2E3D8E1FD1013B5E95 /* EffectRepositoryTests.swift in Sources */,
 				AEB69A7545AE6A5FFD7865B5 /* EnvironmentLightingTests.swift in Sources */,
+				4F6327BB5EB25A362FDC1758 /* FireworkSimulationTests.swift in Sources */,
 				104E16577DCD308E678E5D04 /* GestureStateMachineTests.swift in Sources */,
 				FF493DC9A7F38DF56DA90877 /* HollowPurpleStateMachineTests.swift in Sources */,
 				4FBB5FCD0FB4089FFAA995F7 /* ManifestTests.swift in Sources */,
