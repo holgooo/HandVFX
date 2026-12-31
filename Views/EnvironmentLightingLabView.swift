@@ -171,7 +171,7 @@ struct EnvironmentLightingLabView: View {
                     Button("重新扫描环境") { controller.restartScan() }
                         .buttonStyle(.borderedProminent)
                 }
-                Text("深度/法线调试优先显示 LiDAR 稠密数据（越白越近，黑=无深度）；材质调试中未扫到分类的区域按默认粗糙度显示。粗糙度/F0 来自 ARKit 网格分类的估计（非实测 PBR）；反射仍为屏幕空间网格近似。")
+                Text("深度/法线调试优先显示 LiDAR 稠密数据（深度：近=黄橙、远=紫蓝；法线：视图空间 RGB；黑=无数据）；材质调试中未扫到分类的区域按默认粗糙度显示。粗糙度/F0 来自 ARKit 网格分类的估计（非实测 PBR）；反射仍为屏幕空间网格近似。")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.62))
                     .fixedSize(horizontal: false, vertical: true)

@@ -226,7 +226,7 @@ final class EnvironmentLightingLabController: NSObject, ObservableObject, ARSess
             viewMatrix: viewMatrix,
             worldFromView: cameraToWorld,
             cameraPosition: SIMD4<Float>(cameraPosition.x, cameraPosition.y, cameraPosition.z, 1),
-            orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.12),
+            orbPositionRadius: SIMD4<Float>(orb.x, orb.y, orb.z, 0.06),
             orbColorIntensity: SIMD4<Float>(0.68, 0.42, 1.0, 1.4),
             params: SIMD4<Float>(1, projection.columns.0.x, projection.columns.1.y, Float(gbufferDebugMode)),
             lightingParams: SIMD4<Float>(

@@ -274,32 +274,45 @@ enum EnvironmentLightShaderSource {
         // when available (the same geometry the lighting uses) and fall back
         // to the frozen mesh G-buffer otherwise. Material shows gloss from the
         // mesh classification (default 0.65 roughness outside the mesh).
+        // The render target is sRGB, so debug colours are linearised before
+        // output to avoid the washed-out look of raw linear values.
         float debugMode = u.params.w;
         if (debugMode > 0.5) {
             if (debugMode < 1.5) {
-                if (denseValid) {
-                    float d = saturate(1.0 - (rawDepth - 0.2) / 4.8);
-                    return half4(half3(d), 1.0h);
-                }
-                if (hasMesh) {
-                    float viewDepth = -(u.viewMatrix * float4(positionData.xyz, 1.0)).z;
-                    float d = saturate(1.0 - (viewDepth - 0.2) / 4.8);
-                    return half4(half3(d), 1.0h);
+                float depth = -1.0;
+                if (denseValid) { depth = rawDepth; }
+                else if (hasMesh) { depth = -(u.viewMatrix * float4(positionData.xyz, 1.0)).z; }
+                if (depth > 0.0) {
+                    // Heat map: near = yellow/orange, mid = magenta, far = blue.
+                    float t = saturate((depth - 0.2) / 3.8);
+                    float3 heat = (t < 0.5)
+                        ? mix(float3(1.0, 0.85, 0.35), float3(0.95, 0.25, 0.65), t * 2.0)
+                        : mix(float3(0.95, 0.25, 0.65), float3(0.15, 0.35, 0.95), t * 2.0 - 1.0);
+                    return half4(half3(pow(saturate(heat), float3(2.2))), 1.0h);
                 }
                 return half4(0.0h, 0.0h, 0.0h, 1.0h);
             }
             if (debugMode < 2.5) {
+                float3 debugNormal = float3(0.0);
+                bool haveNormal = false;
                 if (denseValid) {
-                    return half4(half3(denseN * 0.5 + 0.5), 1.0h);
+                    debugNormal = denseN;
+                    haveNormal = true;
+                } else if (hasMesh) {
+                    debugNormal = normalize(normalData.xyz + float3(0.0001));
+                    haveNormal = true;
                 }
-                if (hasMesh) {
-                    float3 debugNormal = normalize(normalData.xyz + float3(0.0001));
-                    return half4(half3(debugNormal * 0.5 + 0.5), 1.0h);
+                if (haveNormal) {
+                    // View-space normal map (blue = facing the camera), linearised
+                    // so the displayed colours match the usual mid-grey encoding.
+                    float3 viewNormal = (u.viewMatrix * float4(debugNormal, 0.0)).xyz;
+                    float3 color = saturate(viewNormal * 0.5 + 0.5);
+                    return half4(half3(pow(color, float3(2.2))), 1.0h);
                 }
                 return half4(0.0h, 0.0h, 0.0h, 1.0h);
             }
             float gloss = hasMesh ? (1.0 - clamp(materialData.x, 0.0, 1.0)) : 0.35;
-            return half4(half3(gloss), 1.0h);
+            return half4(half3(pow(clamp(gloss, 0.0, 1.0), 2.2)), 1.0h);
         }
 
         float reflectionsEnabled = step(0.5, u.lightingParams.x);
@@ -411,7 +424,7 @@ enum EnvironmentLightShaderSource {
             // Emissive body: an opaque purple ball instead of a pure additive
             // flare, so it stays violet and readable over bright windows/desks.
             float body = 1.0 - smoothstep(0.74, 1.0, rr);
-            float3 ball = orbColor * (0.45 + 0.80 * core);
+            float3 ball = orbColor * (0.55 + 0.85 * core);
             result = mix(saturate(result), saturate(ball), body * 0.95);
             result += orbColor * halo * (1.0 - body) * (1.0 - smoothstep(0.02, 1.0, rr * 0.9));
         }
