@@ -205,7 +205,7 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
         let bounds = arView.bounds.size
         guard bounds.width > 1, bounds.height > 1 else { return }
         for fraction in [0.58, 0.52, 0.64, 0.46, 0.70, 0.40] as [CGFloat] {
-            let candidate = CGPoint(x: bounds.midX, y: bounds.height * fraction)
+            let candidate = CGPoint(x: bounds.width / 2, y: bounds.height * fraction)
             if let point = groundPoint(at: candidate) {
                 setLaunchPoint(point)
                 return
