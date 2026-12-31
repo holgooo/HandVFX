@@ -189,6 +189,38 @@ enum EnvironmentLightShaderSource {
         return orbColor * (intensity * (0.25 + 1.35 * facing) * 0.6);
     }
 
+    // Dense LiDAR variant of the light visibility test: sample the depth map at
+    // each step along P -> light (mapped from viewport UV to depth-image UV).
+    // Unlike the sparse mesh G-buffer this covers the whole frame smoothly and
+    // no longer draws dark self-shadow lines across lit desks/windows.
+    static float env_light_visibility_dense(
+        float3 P, float3 lightPos, constant EnvUniforms& u,
+        texture2d<float> depthMap, sampler s
+    ) {
+        float4 lightClip = u.viewProjection * float4(lightPos, 1.0);
+        if (lightClip.w <= 0.05) { return 1.0; }
+        const int steps = 8;
+        for (int i = 1; i < steps; i++) {
+            float t = float(i) / float(steps);
+            float3 samplePos = mix(P, lightPos, t);
+            float4 clip = u.viewProjection * float4(samplePos, 1.0);
+            if (clip.w <= 0.02) { continue; }
+            float2 vuv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+            if (vuv.x < 0.0 || vuv.x > 1.0 || vuv.y < 0.0 || vuv.y > 1.0) { continue; }
+            float2 imgUV = float2(
+                dot(u.depthTransformX.xyz, float3(vuv, 1.0)),
+                dot(u.depthTransformY.xyz, float3(vuv, 1.0))
+            );
+            if (imgUV.x < 0.0 || imgUV.x > 1.0 || imgUV.y < 0.0 || imgUV.y > 1.0) { continue; }
+            float d = depthMap.sample(s, imgUV).r;
+            if (d > 0.08 && d < 6.5) {
+                float bias = max(0.05, clip.w * 0.035);
+                if (d < clip.w - bias) { return 0.0; }
+            }
+        }
+        return 1.0;
+    }
+
     fragment half4 env_shade_fragment(
         EnvFullscreenOut in [[stage_in]],
         texture2d<float> sourceColor [[texture(0)]],
@@ -238,25 +270,36 @@ enum EnvironmentLightShaderSource {
 
         bool hasMesh = positionData.w > 0.5;
 
-        // Optional G-buffer visualisation for verifying orientation/coverage.
-        // 1 = view-space depth (near white, far dark), 2 = world normal,
-        // 3 = gloss (1 - roughness, bright = smooth).
+        // Optional data visualisation. Depth/normal show the dense LiDAR data
+        // when available (the same geometry the lighting uses) and fall back
+        // to the frozen mesh G-buffer otherwise. Material shows gloss from the
+        // mesh classification (default 0.65 roughness outside the mesh).
         float debugMode = u.params.w;
         if (debugMode > 0.5) {
-            if (positionData.w > 0.5) {
-                if (debugMode < 1.5) {
+            if (debugMode < 1.5) {
+                if (denseValid) {
+                    float d = saturate(1.0 - (rawDepth - 0.2) / 4.8);
+                    return half4(half3(d), 1.0h);
+                }
+                if (hasMesh) {
                     float viewDepth = -(u.viewMatrix * float4(positionData.xyz, 1.0)).z;
                     float d = saturate(1.0 - (viewDepth - 0.2) / 4.8);
                     return half4(half3(d), 1.0h);
                 }
-                if (debugMode < 2.5) {
+                return half4(0.0h, 0.0h, 0.0h, 1.0h);
+            }
+            if (debugMode < 2.5) {
+                if (denseValid) {
+                    return half4(half3(denseN * 0.5 + 0.5), 1.0h);
+                }
+                if (hasMesh) {
                     float3 debugNormal = normalize(normalData.xyz + float3(0.0001));
                     return half4(half3(debugNormal * 0.5 + 0.5), 1.0h);
                 }
-                float gloss = 1.0 - clamp(materialData.x, 0.0, 1.0);
-                return half4(half3(gloss), 1.0h);
+                return half4(0.0h, 0.0h, 0.0h, 1.0h);
             }
-            return half4(0.0h, 0.0h, 0.0h, 1.0h);
+            float gloss = hasMesh ? (1.0 - clamp(materialData.x, 0.0, 1.0)) : 0.35;
+            return half4(half3(gloss), 1.0h);
         }
 
         float reflectionsEnabled = step(0.5, u.lightingParams.x);
@@ -287,8 +330,8 @@ enum EnvironmentLightShaderSource {
             float atten = 1.0 / max(0.35, 0.45 + dist * dist);
             float contact = 1.0 - 0.72 * exp(-dist * dist * 11.0);
             float lightVis = 1.0;
-            if (NdotL > 0.001) {
-                lightVis = env_light_visibility(P, orb, u.viewProjection, u.viewMatrix, gPosition, envLinear);
+            if (NdotL > 0.001 && denseValid) {
+                lightVis = env_light_visibility_dense(P, orb, u, depthMap, envDepthSampler);
             }
             float3 albedo = saturate(source * 0.90 + 0.035);
             result += albedo * orbColor * (intensity * NdotL * atten * contact * lightVis * diffuseScale);
@@ -364,8 +407,13 @@ enum EnvironmentLightShaderSource {
             float ry = max(0.0001, orbRadius * u.params.z / max(orbDepth, 0.001));
             float rr = length(delta / float2(rx, ry));
             float core = exp(-rr * rr * 5.5);
-            float halo = exp(-rr * rr * 0.75) * 0.28;
-            result += orbColor * (core * 2.2 + halo) * (1.0 - smoothstep(0.02, 1.0, rr * 0.9));
+            float halo = exp(-rr * rr * 0.75) * 0.18;
+            // Emissive body: an opaque purple ball instead of a pure additive
+            // flare, so it stays violet and readable over bright windows/desks.
+            float body = 1.0 - smoothstep(0.74, 1.0, rr);
+            float3 ball = orbColor * (0.45 + 0.80 * core);
+            result = mix(saturate(result), saturate(ball), body * 0.95);
+            result += orbColor * halo * (1.0 - body) * (1.0 - smoothstep(0.02, 1.0, rr * 0.9));
         }
         return half4(half3(saturate(result)), 1.0h);
     }
