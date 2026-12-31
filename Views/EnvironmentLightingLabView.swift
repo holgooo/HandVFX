@@ -90,9 +90,11 @@ struct EnvironmentLightingLabView: View {
                 Text("环境光 · 实景漫反射")
                     .font(.system(size: 20, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.75), radius: 4, x: 0, y: 1)
                 Text("ARKit mesh + LiDAR depth · point light · specular + SSR")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.72))
+                    .shadow(color: .black.opacity(0.75), radius: 3, x: 0, y: 1)
             }
             Spacer()
             if controller.isLightDemoActive {

@@ -284,7 +284,9 @@ enum EnvironmentLightShaderSource {
                 else if (hasMesh) { depth = -(u.viewMatrix * float4(positionData.xyz, 1.0)).z; }
                 if (depth > 0.0) {
                     // Heat map: near = yellow/orange, mid = magenta, far = blue.
-                    float t = saturate((depth - 0.2) / 3.8);
+                    // Logarithmic so a close-up room (0.3-1 m) still shows
+                    // useful colour differences instead of one orange sheet.
+                    float t = saturate(log(max(depth, 0.2) / 0.2) / log(20.0));
                     float3 heat = (t < 0.5)
                         ? mix(float3(1.0, 0.85, 0.35), float3(0.95, 0.25, 0.65), t * 2.0)
                         : mix(float3(0.95, 0.25, 0.65), float3(0.15, 0.35, 0.95), t * 2.0 - 1.0);
