@@ -228,14 +228,20 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
             device.activeVideoMaxFrameDuration = duration
             device.unlockForConfiguration()
         } catch {
-            throw HandVFXError("相机配置失败", error.localizedDescription)
+            throw HandVFXError(
+                "相机配置失败",
+                "摄像头可能正被其他 App 占用（如微信视频通话）。请结束通话或关闭其他相机 App 后点重试。原始错误：\(error.localizedDescription)"
+            )
         }
 
         let newVideoInput: AVCaptureDeviceInput
         do {
             newVideoInput = try AVCaptureDeviceInput(device: device)
         } catch {
-            throw HandVFXError("相机不可用", error.localizedDescription)
+            throw HandVFXError(
+                "相机不可用",
+                "摄像头可能正被其他 App 占用（如微信视频通话）。请结束通话或关闭其他相机 App 后点重试。原始错误：\(error.localizedDescription)"
+            )
         }
 
         session.beginConfiguration()
@@ -356,7 +362,25 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
     // MARK: - Session notifications
 
     @objc private func sessionWasInterrupted(_ notification: Notification) {
-        onEvent?(.interrupted("相机被系统中断"))
+        var message = "相机被系统中断，请稍后点重试。"
+        if let raw = notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int,
+           let reason = AVCaptureSession.InterruptionReason(rawValue: raw) {
+            switch reason {
+            case .videoDeviceInUseByAnotherClient:
+                message = "摄像头正被其他 App 使用（如微信视频通话）。请先结束通话或关闭视频，再点重试。"
+            case .audioDeviceInUseByAnotherClient:
+                message = "麦克风正被其他 App 使用（如微信通话）。请先结束通话，再点重试。"
+            case .videoDeviceNotAvailableWithMultipleForegroundApps:
+                message = "多个 App 同时在前台，相机暂时不可用，请稍后点重试。"
+            case .videoDeviceNotAvailableInBackground:
+                message = "App 在后台时相机不可用，请回到前台。"
+            case .videoDeviceNotAvailableDueToSystemPressure:
+                message = "设备温度或负载过高，相机暂时不可用，请稍后点重试。"
+            @unknown default:
+                break
+            }
+        }
+        onEvent?(.interrupted(message))
     }
 
     @objc private func sessionInterruptionEnded(_ notification: Notification) {
@@ -365,10 +389,15 @@ final class CameraController: NSObject, AVCaptureVideoDataOutputSampleBufferDele
 
     @objc private func sessionRuntimeError(_ notification: Notification) {
         let message: String
-        if let error = notification.userInfo?[AVCaptureSessionErrorKey] as? Error {
-            message = error.localizedDescription
+        if let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError {
+            if error.domain == AVFoundationErrorDomain,
+               error.code == AVError.mediaServicesWereReset.rawValue {
+                message = "系统媒体服务被重置，相机正在恢复，请稍后点重试。"
+            } else {
+                message = "相机运行出错（\(error.localizedDescription)）。若正在微信/其他 App 视频通话，摄像头会被占用，请先结束通话或关闭视频后点重试。"
+            }
         } else {
-            message = "相机会话发生错误"
+            message = "相机会话发生错误。若正在微信/其他 App 视频通话，请先结束通话后点重试。"
         }
         onEvent?(.failed(message))
     }
