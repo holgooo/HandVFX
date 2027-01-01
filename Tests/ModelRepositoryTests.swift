@@ -147,4 +147,20 @@ final class ModelRepositoryTests: XCTestCase {
         XCTAssertEqual(reopened.assets.first?.name, "恢复测试")
         XCTAssertEqual(reopened.assets.first?.realHeightMeters ?? 0, 0.5, accuracy: 0.0001)
     }
+
+    func testCorruptSwiftDataStoreIsBackedUpAndRebuilt() throws {
+        let root = try makeTemporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeDirectory = root.appendingPathComponent("ModelStore", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+        let storeURL = storeDirectory.appendingPathComponent("model-assets.store")
+        try Data("not a sqlite database".utf8).write(to: storeURL)
+
+        let repository = try ModelRepository(root: root, inMemory: false, generateThumbnails: false)
+        XCTAssertTrue(repository.assets.isEmpty)
+
+        let recovery = storeDirectory.appendingPathComponent("Recovery", isDirectory: true)
+        let recovered = try FileManager.default.contentsOfDirectory(atPath: recovery.path)
+        XCTAssertTrue(recovered.contains { $0.contains("model-assets.store") })
+    }
 }

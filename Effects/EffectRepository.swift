@@ -19,7 +19,10 @@ final class EffectRepository {
     private(set) var builtInIDs = Set<String>()
     private let hiddenBuiltInsKey = "handvfx.hiddenBuiltIns"
 
-    init(root: URL? = nil, inMemory: Bool = false, bundle: Bundle = .main, defaults: UserDefaults = .standard) throws {
+    init(
+        root: URL? = nil, inMemory: Bool = false, bundle: Bundle = .main,
+        defaults: UserDefaults = .standard, storeURL: URL? = nil
+    ) throws {
         let fileManager = FileManager.default
         let base = root ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("HandVFX", isDirectory: true)
@@ -34,14 +37,73 @@ final class EffectRepository {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         self.packageService = EffectPackageService(stagingRoot: stagingDirectory)
-        do {
-            let configuration = ModelConfiguration(isStoredInMemoryOnly: inMemory)
-            self.container = try ModelContainer(for: InstalledEffect.self, configurations: configuration)
-            self.context = ModelContext(container)
-            self.context.autosaveEnabled = true
-        } catch {
-            throw HandVFXError("无法打开本地特效库", error.localizedDescription)
+        let container: ModelContainer
+        if inMemory {
+            guard let memory = try? ModelContainer(
+                for: InstalledEffect.self,
+                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            ) else {
+                throw HandVFXError("无法打开本地特效库", "无法创建内存存储")
+            }
+            container = memory
+        } else if let opened = Self.openStore(storeURL: storeURL) {
+            container = opened
+        } else {
+            // SwiftData only mirrors metadata; the Effects/ packages are the
+            // source of truth. A corrupt or incompatible store must never
+            // block app launch: back it up, recreate it, and as a last resort
+            // continue with an in-memory store (rebuilt from disk on next run).
+            Self.backupStore(storeURL: storeURL, fileManager: fileManager)
+            if let recovered = Self.openStore(storeURL: storeURL) {
+                container = recovered
+            } else if let memory = try? ModelContainer(
+                for: InstalledEffect.self,
+                configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            ) {
+                container = memory
+            } else {
+                throw HandVFXError("无法打开本地特效库", "SwiftData 存储不可用")
+            }
         }
+        self.container = container
+        self.context = ModelContext(container)
+        self.context.autosaveEnabled = true
+    }
+
+    private static func openStore(storeURL: URL?) -> ModelContainer? {
+        let configuration: ModelConfiguration
+        if let storeURL {
+            configuration = ModelConfiguration(url: storeURL)
+        } else {
+            configuration = ModelConfiguration(isStoredInMemoryOnly: false)
+        }
+        return try? ModelContainer(for: InstalledEffect.self, configurations: configuration)
+    }
+
+    /// Moves the SwiftData store (and its -shm/-wal sidecars) into
+    /// StoreRecovery so a damaged database can be rebuilt without touching
+    /// effect packages, recordings or models.
+    private static func backupStore(storeURL: URL?, fileManager: FileManager) {
+        let store = storeURL ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("default.store")
+        let directory = store.deletingLastPathComponent()
+        let recovery = directory.appendingPathComponent("StoreRecovery", isDirectory: true)
+        try? fileManager.createDirectory(at: recovery, withIntermediateDirectories: true)
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        for suffix in ["", "-shm", "-wal"] {
+            let source = directory.appendingPathComponent(store.lastPathComponent + suffix)
+            if fileManager.fileExists(atPath: source.path) {
+                try? fileManager.moveItem(
+                    at: source,
+                    to: recovery.appendingPathComponent("\(stamp)-\(store.lastPathComponent)\(suffix)")
+                )
+            }
+        }
+    }
+
+    /// Quarantines the default SwiftData store before an AppModel rebuild.
+    static func quarantineDefaultStore() {
+        backupStore(storeURL: nil, fileManager: .default)
     }
 
     // MARK: - Bootstrap and listing

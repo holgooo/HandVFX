@@ -74,6 +74,7 @@
 		1D71D48B46939422BB844E00 /* AudioPostMixerTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = E044ACCBC49FF2FC3C2CA924 /* AudioPostMixerTests.swift */; };
 		CE4931F32C23EA561F8E7D72 /* ChristmasARStateMachineTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 9E1F8068616F90041AA3F9F8 /* ChristmasARStateMachineTests.swift */; };
 		A3953C04342CCADAAA6AC06C /* DepthFrameSamplerTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = F346343CE135A69A50EB9DA1 /* DepthFrameSamplerTests.swift */; };
+		2430D3E31B7D06ACA2C47BB8 /* EffectRepositoryRecoveryTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = E1364FA3E0B4E0A8E14EE6E5 /* EffectRepositoryRecoveryTests.swift */; };
 		674F9B2E3D8E1FD1013B5E95 /* EffectRepositoryTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 6BE7F1C2AF7D0151AE8B4529 /* EffectRepositoryTests.swift */; };
 		AEB69A7545AE6A5FFD7865B5 /* EnvironmentLightingTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 3B5DC3B58DBF77031DA71C6D /* EnvironmentLightingTests.swift */; };
 		4F6327BB5EB25A362FDC1758 /* FireworkSimulationTests.swift in TestSources */ = {isa = PBXBuildFile; fileRef = 680E5D74013E737A5FF675E3 /* FireworkSimulationTests.swift */; };
@@ -165,6 +166,7 @@
 		E044ACCBC49FF2FC3C2CA924 /* AudioPostMixerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPostMixerTests.swift; sourceTree = "<group>"; };
 		9E1F8068616F90041AA3F9F8 /* ChristmasARStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChristmasARStateMachineTests.swift; sourceTree = "<group>"; };
 		F346343CE135A69A50EB9DA1 /* DepthFrameSamplerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthFrameSamplerTests.swift; sourceTree = "<group>"; };
+		E1364FA3E0B4E0A8E14EE6E5 /* EffectRepositoryRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectRepositoryRecoveryTests.swift; sourceTree = "<group>"; };
 		6BE7F1C2AF7D0151AE8B4529 /* EffectRepositoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectRepositoryTests.swift; sourceTree = "<group>"; };
 		3B5DC3B58DBF77031DA71C6D /* EnvironmentLightingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentLightingTests.swift; sourceTree = "<group>"; };
 		680E5D74013E737A5FF675E3 /* FireworkSimulationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FireworkSimulationTests.swift; sourceTree = "<group>"; };
@@ -214,7 +216,7 @@
 		E0833502B827B6899B6D91E1 /* Fireworks */ = {isa = PBXGroup; children = (A36EBD01735A6BE67B36514A, 04FC7126D1EDFE1859AE0F45,); path = Fireworks; sourceTree = "<group>"; };
 		38DF21AEF4612506D6BE5CBE /* Views */ = {isa = PBXGroup; children = (0B2604EF3CC9007FCE8219EE, 3BBC9F46C03AA19A3AA95F1A, 4DD888FA5792A0BCA2D190CB, DA740B9DCFC6E076A63BECC9, 8A6B3830E7F7CB843D4F3290, A606528BC70CCED65F642591, 74CD98BEF58B8F53965F55BC, 1AE87F4DA511D043644AEB5D, C4873AE03F0CE1725CA10ACA, F279D7B5CC384B35AC9F227D, CBF6424FFDAFD817CE215B92, 48CC288A78E2C99AB7E77475, 50ED1D15375041712FE2684A, 5FF35A4E009157104D3634B3, 5364F3F4FB7A9CF361E30C21,); path = Views; sourceTree = "<group>"; };
 		887A6F90336FF23D95C3914B /* Resources */ = {isa = PBXGroup; children = (0658ED83EBDE984BCE51C6C9, 48AF4569B3E1C5274651B8F3, 04E66316A45231F935B290F1,); path = Resources; sourceTree = "<group>"; };
-		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, 6BE7F1C2AF7D0151AE8B4529, 3B5DC3B58DBF77031DA71C6D, 680E5D74013E737A5FF675E3, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, F5516C80BD38EB323E82E5F9, ); path = Tests; sourceTree = "<group>"; };
+		74C0354F987B4FC0FDE2C044 /* Tests */ = {isa = PBXGroup; children = (E044ACCBC49FF2FC3C2CA924, 9E1F8068616F90041AA3F9F8, F346343CE135A69A50EB9DA1, E1364FA3E0B4E0A8E14EE6E5, 6BE7F1C2AF7D0151AE8B4529, 3B5DC3B58DBF77031DA71C6D, 680E5D74013E737A5FF675E3, 09CD506093FF961F218EC86B, 44FCF90F610F5931C3F594C7, F5D77520E215A09AE4E84096, BDEC8AA09673B21E534456EA, 66B6F1EF01F3E04DC2368EC0, 79BF3BC7ECA0FDAA50AD8F24, AF5547ABB6B6670CE2939587, F5516C80BD38EB323E82E5F9, ); path = Tests; sourceTree = "<group>"; };
 		2F3A6B1E78F896718625FF06 /* Products */ = {isa = PBXGroup; children = (84337AD8D27FCD69AF2C4FC2 /* HandVFX.app */, DFDED23FA58339F9273F6C84 /* HandVFXTests.xctest */); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -389,6 +391,7 @@
 				1D71D48B46939422BB844E00 /* AudioPostMixerTests.swift in Sources */,
 				CE4931F32C23EA561F8E7D72 /* ChristmasARStateMachineTests.swift in Sources */,
 				A3953C04342CCADAAA6AC06C /* DepthFrameSamplerTests.swift in Sources */,
+				2430D3E31B7D06ACA2C47BB8 /* EffectRepositoryRecoveryTests.swift in Sources */,
 				674F9B2E3D8E1FD1013B5E95 /* EffectRepositoryTests.swift in Sources */,
 				AEB69A7545AE6A5FFD7865B5 /* EnvironmentLightingTests.swift in Sources */,
 				4F6327BB5EB25A362FDC1758 /* FireworkSimulationTests.swift in Sources */,

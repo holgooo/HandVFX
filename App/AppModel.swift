@@ -79,8 +79,9 @@ final class AppModel: ObservableObject {
 
     // MARK: - Services and private runtime state
 
-    let repository: EffectRepository?
+    private(set) var repository: EffectRepository?
     let modelRepository: ModelRepository?
+    private(set) var repositoryInitError: String?
     let renderer: Renderer?
     let cameraController = CameraController()
     let tracker = VisionTracker()
@@ -121,7 +122,12 @@ final class AppModel: ObservableObject {
         microphoneAccess = AVCaptureDevice.authorizationStatus(for: .audio)
         photoAccess = PhotoSaver.authorizationStatus()
         reviewMode = UserDefaults.standard.bool(forKey: Self.reviewModeKey)
-        repository = try? EffectRepository()
+        do {
+            repository = try EffectRepository()
+        } catch {
+            repository = nil
+            repositoryInitError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
         modelRepository = try? ModelRepository()
         renderer = Renderer()
         configureCameraCallbacks()
@@ -129,6 +135,9 @@ final class AppModel: ObservableObject {
         configureRuntimeCallbacks(for: runtime)
         loadDiagnostics()
         logDiagnostic("应用启动 · \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)")
+        if let repositoryInitError {
+            logDiagnostic("本地特效库初始化失败 · \(repositoryInitError)")
+        }
     }
 
     // MARK: - Bootstrap and lifecycle
@@ -137,18 +146,62 @@ final class AppModel: ObservableObject {
         guard !bootstrapped else { return }
         bootstrapped = true
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        guard let repository else {
-            alert = IdentifiedMessage(
-                title: "本地特效库不可用",
-                message: "无法打开 Application Support 中的 HandVFX 数据目录。请检查设备存储后重试。"
-            )
-            return
-        }
-        do {
-            try repository.bootstrapBuiltIns()
-            try reloadEffects()
-        } catch {
-            alert = IdentifiedMessage(title: "内置效果初始化失败", message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        if let repository {
+            do {
+                try repository.bootstrapBuiltIns()
+                try reloadEffects()
+            } catch {
+                let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                logDiagnostic("本地特效库初始化失败，尝试自动重建 · \(detail)")
+                // The store opened but fetch/save failed. Quarantine it and
+                // rebuild the metadata from the effect packages on disk.
+                EffectRepository.quarantineDefaultStore()
+                if let recovered = try? EffectRepository() {
+                    self.repository = recovered
+                    do {
+                        try recovered.bootstrapBuiltIns()
+                        try reloadEffects()
+                        alert = IdentifiedMessage(
+                            title: "本地特效库已自动重建",
+                            message: "检测到本地特效元数据异常，已备份旧数据并从磁盘重新建立。\n原因：\(detail)"
+                        )
+                    } catch {
+                        let retryDetail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        logDiagnostic("本地特效库重建后仍失败 · \(retryDetail)")
+                        alert = IdentifiedMessage(
+                            title: "内置效果初始化失败",
+                            message: retryDetail + "\n相机与设置仍可使用。"
+                        )
+                    }
+                } else {
+                    self.repository = nil
+                    alert = IdentifiedMessage(
+                        title: "本地特效库不可用",
+                        message: detail + "\n相机与设置仍可使用。"
+                    )
+                }
+            }
+        } else {
+            EffectRepository.quarantineDefaultStore()
+            if let recovered = try? EffectRepository() {
+                self.repository = recovered
+                do {
+                    try recovered.bootstrapBuiltIns()
+                    try reloadEffects()
+                } catch {
+                    let retryDetail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    alert = IdentifiedMessage(
+                        title: "内置效果初始化失败",
+                        message: retryDetail + "\n相机与设置仍可使用。"
+                    )
+                }
+            } else {
+                let detail = repositoryInitError ?? "无法打开 Application Support 中的 HandVFX 数据目录。"
+                alert = IdentifiedMessage(
+                    title: "本地特效库不可用",
+                    message: detail + "\n相机与设置仍可使用。请重启 App 重试。"
+                )
+            }
         }
         refreshPermissions()
         refreshOrientation()
@@ -269,7 +322,10 @@ final class AppModel: ObservableObject {
 
     func resumeCameraAfterExclusiveFeature() {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            // ARKit needs a moment to release the camera after an exclusive AR
+            // screen is dismissed; restarting too early makes AVFoundation fail
+            // with a generic "operation couldn't be completed" error.
+            try? await Task.sleep(nanoseconds: 900_000_000)
             guard let self, self.cameraAccess == .authorized, !self.isRecording else { return }
             self.startCameraIfAuthorized()
         }
@@ -371,17 +427,24 @@ final class AppModel: ObservableObject {
     }
 
     private func scheduleCameraRecovery() {
-        guard cameraAccess == .authorized, recoveryAttempts < 2 else {
+        guard cameraAccess == .authorized, recoveryAttempts < 4 else {
+            let detail = cameraMessage ?? "相机启动失败，请稍后重试。"
             alert = IdentifiedMessage(
-                title: "相机暂时不可用", message: cameraMessage ?? "相机启动失败，请稍后重试。",
+                title: "相机暂时不可用",
+                message: detail + "\n请关闭其他正在使用相机的 App，稍等片刻后重试；若仍失败，请重启设备或到系统设置检查相机权限。",
                 retryLabel: "重试", secondaryLabel: "取消", action: .retryCamera
             )
             return
         }
         recoveryTask?.cancel()
         recoveryAttempts += 1
+        let attempt = recoveryAttempts
         recoveryTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 900_000_000)
+            // Progressive backoff: 1.0s, 1.4s, 1.8s, 2.2s. This covers the
+            // common cases of ARKit releasing the camera late or another app
+            // briefly holding it before surfacing an alert.
+            let delay = UInt64(600_000_000 + attempt * 400_000_000)
+            try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled, let self else { return }
             if self.cameraAccess == .authorized, !self.isRecording {
                 self.startCameraIfAuthorized()

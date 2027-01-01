@@ -36,24 +36,53 @@ final class ModelRepository: ObservableObject {
         for directory in [modelsDirectory, stagingDirectory] {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        do {
-            let schema = Schema([ModelAsset.self])
-            let configuration: ModelConfiguration
-            if inMemory {
-                configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let schema = Schema([ModelAsset.self])
+        let container: ModelContainer
+        if inMemory {
+            container = try ModelContainer(
+                for: schema,
+                configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            )
+        } else {
+            let storeDirectory = base.appendingPathComponent("ModelStore", isDirectory: true)
+            try fileManager.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+            let storeURL = storeDirectory.appendingPathComponent("model-assets.store")
+            if let opened = try? ModelContainer(for: schema, configurations: ModelConfiguration(url: storeURL)) {
+                container = opened
             } else {
-                let storeDirectory = base.appendingPathComponent("ModelStore", isDirectory: true)
-                try fileManager.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
-                let storeURL = storeDirectory.appendingPathComponent("model-assets.store")
-                configuration = ModelConfiguration(url: storeURL)
+                // model packages/manifests on disk are the source of truth;
+                // back up a corrupt SwiftData store and rebuild it.
+                Self.backupStore(at: storeURL, fileManager: fileManager)
+                if let recovered = try? ModelContainer(for: schema, configurations: ModelConfiguration(url: storeURL)) {
+                    container = recovered
+                } else {
+                    container = try ModelContainer(
+                        for: schema,
+                        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+                    )
+                }
             }
-            self.container = try ModelContainer(for: schema, configurations: configuration)
-            self.context = ModelContext(container)
-            self.context.autosaveEnabled = true
-        } catch {
-            throw HandVFXError("无法打开 3D 模型库", error.localizedDescription)
         }
+        self.container = container
+        self.context = ModelContext(container)
+        self.context.autosaveEnabled = true
         try refresh()
+    }
+
+    private static func backupStore(at storeURL: URL, fileManager: FileManager) {
+        let directory = storeURL.deletingLastPathComponent()
+        let recovery = directory.appendingPathComponent("Recovery", isDirectory: true)
+        try? fileManager.createDirectory(at: recovery, withIntermediateDirectories: true)
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        for suffix in ["", "-shm", "-wal"] {
+            let source = directory.appendingPathComponent(storeURL.lastPathComponent + suffix)
+            if fileManager.fileExists(atPath: source.path) {
+                try? fileManager.moveItem(
+                    at: source,
+                    to: recovery.appendingPathComponent("\(stamp)-\(storeURL.lastPathComponent)\(suffix)")
+                )
+            }
+        }
     }
 
     // MARK: - URLs
