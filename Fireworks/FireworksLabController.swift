@@ -352,7 +352,7 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
         if isFireworkPlaying != simulation.isRunning {
             isFireworkPlaying = simulation.isRunning
         }
-        uploadParticles()
+        uploadParticles(cameraPosition: cameraPosition)
 
         let lights = simulation.lights
         func lightPosition(_ index: Int) -> SIMD4<Float> {
@@ -396,9 +396,15 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
         }
     }
 
-    private func uploadParticles() {
+    private func uploadParticles(cameraPosition: SIMD3<Float>) {
         guard let device else { return }
-        let smokeCount = simulation.smoke.count
+        // Back-to-front so overlapping smoke puffs blend smoothly.
+        var smokeParticles = simulation.smoke
+        smokeParticles.sort {
+            simd_distance_squared($0.position, cameraPosition)
+                > simd_distance_squared($1.position, cameraPosition)
+        }
+        let smokeCount = smokeParticles.count
         let otherCount = simulation.sparks.count
         guard smokeCount + otherCount > 0 else {
             bridge.setFirework(nil)
@@ -406,7 +412,7 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
         }
         var render: [FireworkParticle] = []
         render.reserveCapacity(smokeCount + otherCount)
-        render.append(contentsOf: simulation.smoke)
+        render.append(contentsOf: smokeParticles)
         render.append(contentsOf: simulation.sparks)
         let stride = MemoryLayout<FireworkParticle>.stride
         let length = render.count * stride

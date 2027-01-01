@@ -135,16 +135,16 @@ final class FireworkSimulation {
                 sparks.append(FireworkParticle(
                     position: launchPoint + SIMD3<Float>(0, 0.04, 0),
                     velocity: .zero,
-                    color: SIMD4<Float>(1.0, 0.50, 0.20, 0.9 * env),
-                    size: 0.62, kind: Kind.glow, age: 0, life: 100_000
+                    color: SIMD4<Float>(1.0, 0.50, 0.20, 0.45 * env),
+                    size: 0.18, kind: Kind.glow, age: 0, life: 100_000
                 ))
-                if elapsed < 0.45 {
-                    let f = pow(max(1.0 - elapsed / 0.45, 0.0), 2.0)
+                if elapsed < 0.30 {
+                    let f = pow(max(1.0 - elapsed / 0.30, 0.0), 2.0)
                     sparks.append(FireworkParticle(
                         position: launchPoint + SIMD3<Float>(0, 0.25, 0),
                         velocity: .zero,
                         color: SIMD4<Float>(1.0, 0.86, 0.60, f),
-                        size: 0.7, kind: Kind.flash, age: 0, life: 100_000
+                        size: 0.18, kind: Kind.flash, age: 0, life: 100_000
                     ))
                 }
             }
@@ -153,64 +153,87 @@ final class FireworkSimulation {
             sparks.append(FireworkParticle(
                 position: marker + SIMD3<Float>(0, 0.02, 0),
                 velocity: .zero,
-                color: SIMD4<Float>(1.0, 0.78, 0.28, 1.4 * pulse),
-                size: 0.075, kind: Kind.marker, age: 0, life: 100_000
+                color: SIMD4<Float>(1.0, 0.78, 0.28, 1.1 * pulse),
+                size: 0.025, kind: Kind.marker, age: 0, life: 100_000
             ))
         }
     }
 
     private func emit(dt: Float) {
         // Dense white/gold jet.
-        sparkAccumulator += dt * 880.0
+        sparkAccumulator += dt * 1500.0
         var sparkCount = Int(sparkAccumulator)
         sparkAccumulator -= Float(sparkCount)
-        sparkCount = min(sparkCount, max(0, 3200 - sparks.count))
+        sparkCount = min(sparkCount, max(0, 5000 - sparks.count))
         for _ in 0..<sparkCount {
             let angle = nextRandom() * (2.0 * .pi)
-            var lateral = rand(0.02, 0.26)
-            if nextRandom() < 0.22 { lateral = rand(0.35, 0.85) }
+            let conePick = nextRandom()
+            let lateral: Float
+            if conePick < 0.70 {
+                lateral = rand(0.01, 0.16)
+            } else if conePick < 0.90 {
+                lateral = rand(0.16, 0.42)
+            } else {
+                lateral = rand(0.42, 0.90)
+            }
             let direction = simd_normalize(SIMD3<Float>(cos(angle) * lateral, 1.0, sin(angle) * lateral))
-            let speed = lateral > 0.3 ? rand(2.0, 3.8) : rand(2.7, 5.6)
+            let speed: Float
+            if lateral < 0.2 {
+                speed = rand(2.8, 5.4)
+            } else if lateral < 0.5 {
+                speed = rand(2.2, 4.2)
+            } else {
+                speed = rand(1.5, 3.0)
+            }
             let start = launchPoint + SIMD3<Float>(rand(-0.025, 0.025), 0.03, rand(-0.025, 0.025))
-            if nextRandom() < 0.055 {
+            if nextRandom() < 0.045 {
                 // Slow orange ember that drifts away and falls.
                 sparks.append(FireworkParticle(
                     position: start, velocity: direction * speed * 0.55,
                     color: SIMD4<Float>(1.0, rand(0.35, 0.55), rand(0.12, 0.24), 3.2),
-                    size: rand(0.006, 0.013), kind: Kind.ember,
-                    age: 0, life: rand(1.8, 3.4)
+                    size: rand(0.0014, 0.0030), kind: Kind.ember,
+                    age: 0, life: rand(2.0, 3.6)
                 ))
             } else {
                 let pick = nextRandom()
                 let color: SIMD3<Float>
                 if pick < 0.45 {
                     color = SIMD3(1.0, 0.96, 0.86)      // warm white
-                } else if pick < 0.82 {
+                } else if pick < 0.80 {
                     color = SIMD3(1.0, 0.82, 0.52)      // gold
                 } else {
                     color = SIMD3(1.0, 0.68, 0.34)      // orange gold
                 }
+                let sizePick = nextRandom()
+                let size: Float
+                if sizePick < 0.78 {
+                    size = rand(0.0008, 0.0022)          // fine sparks (1-4 px)
+                } else if sizePick < 0.95 {
+                    size = rand(0.0022, 0.0038)
+                } else {
+                    size = rand(0.0040, 0.0060)          // occasional bright glint
+                }
                 sparks.append(FireworkParticle(
                     position: start, velocity: direction * speed,
-                    color: SIMD4<Float>(color.x, color.y, color.z, rand(3.8, 7.5)),
-                    size: rand(0.010, 0.024), kind: Kind.spark,
-                    age: 0, life: rand(0.85, 2.15)
+                    color: SIMD4<Float>(color.x, color.y, color.z, rand(4.5, 9.0)),
+                    size: size, kind: Kind.spark,
+                    age: 0, life: rand(0.70, 1.90)
                 ))
             }
         }
         // Smoke puffs.
-        smokeAccumulator += dt * 3.0
+        smokeAccumulator += dt * 4.0
         var puffCount = Int(smokeAccumulator)
         smokeAccumulator -= Float(puffCount)
         puffCount = min(puffCount, max(0, 200 - smoke.count))
         for _ in 0..<puffCount {
-            let position = launchPoint + SIMD3<Float>(rand(-0.12, 0.12), rand(0.35, 1.1), rand(-0.12, 0.12))
+            let position = launchPoint + SIMD3<Float>(rand(-0.10, 0.10), rand(0.30, 0.90), rand(-0.10, 0.10))
             smoke.append(FireworkParticle(
                 position: position,
-                velocity: SIMD3<Float>(rand(-0.10, 0.10), rand(0.35, 0.80), rand(-0.10, 0.10)),
-                color: SIMD4<Float>(0.66, 0.64, 0.62, rand(0.12, 0.20)),
-                size: rand(0.20, 0.36), kind: Kind.smoke,
-                age: 0, life: rand(2.6, 4.2)
+                velocity: SIMD3<Float>(rand(-0.08, 0.08), rand(0.30, 0.70), rand(-0.08, 0.08)),
+                color: SIMD4<Float>(0.82, 0.80, 0.78, rand(0.09, 0.16)),
+                size: rand(0.06, 0.12), kind: Kind.smoke,
+                age: 0, life: rand(2.5, 4.0)
             ))
         }
     }
@@ -235,7 +258,7 @@ final class FireworkSimulation {
             if p.kind == Kind.smoke {
                 p.velocity.y += 0.22 * dt
                 p.velocity *= exp(-0.85 * dt)
-                p.size *= (1.0 + 0.42 * dt)
+                p.size *= (1.0 + 0.40 * dt)
             } else if p.kind == Kind.ember {
                 p.velocity.y -= 2.6 * dt
                 p.velocity *= exp(-1.4 * dt)

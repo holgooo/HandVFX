@@ -537,14 +537,17 @@ enum EnvironmentLightShaderSource {
         FWOut out;
         float4 clipP = u.viewProjection * float4(p.position, 1.0);
         // Only sparks (0) and embers (2) get a velocity-stretched trail.
-        float trail = (p.kind < 0.5 || (p.kind > 1.5 && p.kind < 2.5)) ? 1.0 : 0.0;
-        float4 clipQ = u.viewProjection * float4(p.position - p.velocity * 0.03 * trail, 1.0);
+        float isStreak = (p.kind < 0.5 || (p.kind > 1.5 && p.kind < 2.5)) ? 1.0 : 0.0;
+        float4 clipQ = u.viewProjection * float4(p.position - p.velocity * 0.018 * isStreak, 1.0);
         float aspect = max(u.frameParams.z, 0.01);
         float2 ndcP = clipP.xy / max(clipP.w, 0.001);
         float2 ndcQ = clipQ.xy / max(clipQ.w, 0.001);
         float2 d = (ndcP - ndcQ) * float2(aspect, 1.0);
         float len = length(d);
-        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001));
+        // Spark/ember quads are widened 2.2x so the fragment shader has room
+        // for a soft bloom-like halo around the thin saturated core.
+        float widthScale = isStreak > 0.5 ? 2.2 : 1.0;
+        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001) * widthScale);
         float2 dir = len > 0.0001 ? d / len : float2(1.0, 0.0);
         float2 perp = float2(-dir.y, dir.x);
         const float2 corners[6] = {
@@ -578,19 +581,27 @@ enum EnvironmentLightShaderSource {
         float3 rgb;
         float alpha;
         if (kind < 0.5 || (kind > 1.5 && kind < 2.5)) {
-            // Spark / ember: soft streak; glitter twinkles with age.
-            float fall = exp(-(uv.x * uv.x * 1.4 + uv.y * uv.y * 5.0));
-            fall *= 1.0 - smoothstep(0.75, 1.0, abs(uv.x));
+            // Spark / ember: thin bright core + soft halo, tapered at both
+            // ends; glitter twinkles with age.
+            float core = exp(-(uv.x * uv.x * 4.0 + uv.y * uv.y * 26.0));
+            float halo = exp(-(uv.x * uv.x * 1.1 + uv.y * uv.y * 2.6)) * 0.10;
+            float ends = 1.0 - smoothstep(0.75, 1.0, abs(uv.x));
             float twinkle = 0.7 + 0.3 * sin(in.age * 55.0 + in.color.r * 40.0 + in.color.b * 17.0);
-            rgb = in.color.rgb * (in.color.w * fall * fade * twinkle);
-            alpha = saturate(fall * fade * 0.9);
+            float shape = (core + halo) * ends * fade * twinkle;
+            rgb = in.color.rgb * (in.color.w * shape);
+            // Sparks cool from white/gold to orange as they die.
+            float cool = smoothstep(0.35, 1.0, t);
+            rgb *= mix(float3(1.0), float3(1.0, 0.66, 0.36), cool);
+            alpha = saturate((core + halo * 0.7) * ends * fade * 0.85);
         } else if (kind < 1.5) {
             // Smoke puff: soft, slightly lumpy disc.
             float r = length(uv);
             float fall = exp(-r * r * 3.2) * (1.0 - smoothstep(0.72, 1.0, r));
             float n = 0.72 + 0.28 * sin(uv.x * 7.3 + in.age * 1.7 + 1.7) * sin(uv.y * 6.1 + 2.3);
             float a = saturate(fall * in.color.w * fade * n);
-            rgb = in.color.rgb * a;
+            // Fresh smoke is lit warm by the firework; older smoke turns grey.
+            float3 smokeColor = mix(float3(1.0, 0.78, 0.55), in.color.rgb, saturate(in.age * 2.0));
+            rgb = smokeColor * a;
             alpha = a;
         } else if (kind < 3.5) {
             // Ground marker: glowing ring + centre dot.
