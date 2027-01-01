@@ -138,6 +138,21 @@ final class FireworkSimulation {
                     color: SIMD4<Float>(1.0, 0.50, 0.20, 0.45 * env),
                     size: 0.18, kind: Kind.glow, age: 0, life: 100_000
                 ))
+                // Soft white-gold haze along the jet (cheap bloom-like glow).
+                let flicker = 0.78 + 0.22 * sin(elapsed * 19.0)
+                let haze: [(height: Float, radius: Float, alpha: Float)] = [
+                    (0.32, 0.16, 0.10), (0.78, 0.20, 0.08),
+                    (1.24, 0.22, 0.06), (1.70, 0.20, 0.045)
+                ]
+                for (index, layer) in haze.enumerated() {
+                    let sway = 0.025 * sin(elapsed * (7.0 + Float(index)) + Float(index))
+                    sparks.append(FireworkParticle(
+                        position: launchPoint + SIMD3<Float>(sway, layer.height, 0),
+                        velocity: .zero,
+                        color: SIMD4<Float>(1.0, 0.88, 0.68, layer.alpha * env * flicker),
+                        size: layer.radius, kind: Kind.glow, age: 0, life: 100_000
+                    ))
+                }
                 if elapsed < 0.30 {
                     let f = pow(max(1.0 - elapsed / 0.30, 0.0), 2.0)
                     sparks.append(FireworkParticle(
@@ -222,18 +237,18 @@ final class FireworkSimulation {
             }
         }
         // Smoke puffs.
-        smokeAccumulator += dt * 4.0
+        smokeAccumulator += dt * 5.0
         var puffCount = Int(smokeAccumulator)
         smokeAccumulator -= Float(puffCount)
         puffCount = min(puffCount, max(0, 200 - smoke.count))
         for _ in 0..<puffCount {
-            let position = launchPoint + SIMD3<Float>(rand(-0.10, 0.10), rand(0.30, 0.90), rand(-0.10, 0.10))
+            let position = launchPoint + SIMD3<Float>(rand(-0.12, 0.12), rand(0.40, 1.30), rand(-0.12, 0.12))
             smoke.append(FireworkParticle(
                 position: position,
-                velocity: SIMD3<Float>(rand(-0.08, 0.08), rand(0.30, 0.70), rand(-0.08, 0.08)),
-                color: SIMD4<Float>(0.82, 0.80, 0.78, rand(0.09, 0.16)),
-                size: rand(0.06, 0.12), kind: Kind.smoke,
-                age: 0, life: rand(2.5, 4.0)
+                velocity: SIMD3<Float>(rand(-0.10, 0.10), rand(0.35, 0.80), rand(-0.10, 0.10)),
+                color: SIMD4<Float>(0.74, 0.75, 0.78, rand(0.14, 0.24)),
+                size: rand(0.08, 0.16), kind: Kind.smoke,
+                age: 0, life: rand(2.6, 4.0)
             ))
         }
     }
@@ -258,7 +273,7 @@ final class FireworkSimulation {
             if p.kind == Kind.smoke {
                 p.velocity.y += 0.22 * dt
                 p.velocity *= exp(-0.85 * dt)
-                p.size *= (1.0 + 0.40 * dt)
+                p.size *= (1.0 + 0.34 * dt)
             } else if p.kind == Kind.ember {
                 p.velocity.y -= 2.6 * dt
                 p.velocity *= exp(-1.4 * dt)

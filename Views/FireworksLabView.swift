@@ -14,6 +14,7 @@ struct FireworksARView: UIViewRepresentable {
 struct FireworksLabView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = FireworksLabController()
+    @State private var controlsVisible = true
 
     var body: some View {
         GeometryReader { geo in
@@ -33,7 +34,17 @@ struct FireworksLabView: View {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 8)
-                    bottomBar
+                    if controlsVisible {
+                        bottomBar
+                    } else if controller.isFireworkPlaying {
+                        Text("烟花播放中 · 点右上角按钮显示控制")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .padding(.bottom, 6)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -53,6 +64,11 @@ struct FireworksLabView: View {
         .preferredColorScheme(.dark)
         .task { controller.start() }
         .onDisappear { controller.stop() }
+        .onChange(of: controller.isFireworkPlaying) { _, playing in
+            // Hide the control panel while the firework plays so the base,
+            // ground glow and smoke plume are fully visible.
+            withAnimation(.easeInOut(duration: 0.2)) { controlsVisible = !playing }
+        }
     }
 
     private var topBar: some View {
@@ -75,6 +91,18 @@ struct FireworksLabView: View {
                     .shadow(color: .black.opacity(0.75), radius: 3, x: 0, y: 1)
             }
             Spacer()
+            if controller.isScanComplete {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
+                } label: {
+                    Image(systemName: controlsVisible ? "eye.slash" : "slider.horizontal.3")
+                        .font(.system(size: 14, weight: .bold))
+                        .frame(width: 38, height: 38)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .foregroundStyle(.white)
+                }
+                .accessibilityLabel(controlsVisible ? "隐藏控制面板" : "显示控制面板")
+            }
         }
     }
 
