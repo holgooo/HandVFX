@@ -91,7 +91,7 @@ struct EnvironmentMesh {
         case .table:
             return SIMD4<Float>(0.27, 0.045, 1, 0.9)
         case .floor:
-            return SIMD4<Float>(0.44, 0.04, 1, 0.85)
+            return SIMD4<Float>(0.52, 0.04, 1, 0.85)
         case .seat:
             return SIMD4<Float>(0.62, 0.04, 1, 0.8)
         case .window:

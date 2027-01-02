@@ -662,7 +662,7 @@ enum EnvironmentLightShaderSource {
         float widthScale = isStreak > 0.5 ? 2.6 : 1.0;
         // Slightly wider than the real spark: a rough/wet floor blurs the
         // reflected streak instead of producing a perfect mirror image.
-        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001) * widthScale * 1.35);
+        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001) * widthScale * 2.4);
         float2 dir = len > 0.0001 ? d / len : float2(1.0, 0.0);
         float2 perp = float2(-dir.y, dir.x);
         const float2 corners[6] = {
@@ -732,9 +732,20 @@ enum EnvironmentLightShaderSource {
             return half4(0.0h);
         }
         float4 mat = gMaterial.sample(envLinear, screenUV);
-        float gloss = mat.w > 0.05 ? clamp(1.0 - mat.x, 0.0, 1.0) : 0.55;
-        float strength = clamp(gloss * 1.25, 0.0, 1.0) * u.mirrorParams.z;
-        float2 uv = in.uv;
+        bool hasMaterial = mat.w > 0.05;
+        float rough = hasMaterial ? clamp(mat.x, 0.05, 1.0) : 0.60;
+        float f0 = hasMaterial ? clamp(mat.y, 0.02, 0.25) : 0.04;
+        // View-angle Fresnel for a horizontal surface (normal = up): reflections
+        // are strong at grazing angles and subtle when looking straight down.
+        float3 V = normalize(u.cameraPosition.xyz - worldPos);
+        float NdotV = saturate(V.y);
+        float fresnel = f0 + (1.0 - f0) * pow(1.0 - NdotV, 5.0);
+        // Material-dependent reflection: rough surfaces reflect less and blur
+        // more (e.g. carpet/wood vs polished tile/marble), sharp surfaces more.
+        float glossWeight = pow(1.0 - rough, 1.4);
+        float strength = saturate(fresnel * glossWeight * 1.6 * u.mirrorParams.z);
+        float blur = mix(0.62, 1.9, rough);
+        float2 uv = in.uv / blur;
         float t = saturate(in.age / max(in.life, 0.001));
         float fade = pow(max(1.0 - t, 0.0), 0.7);
         float3 rgb;
