@@ -284,7 +284,9 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
     private func placeInitialPoint() {
         let bounds = arView.bounds.size
         guard bounds.width > 1, bounds.height > 1 else { return }
-        for fraction in [0.58, 0.52, 0.64, 0.46, 0.70, 0.40] as [CGFloat] {
+        // Prefer lower parts of the screen so the first placement lands on the
+        // floor a few metres ahead instead of far down a corridor.
+        for fraction in [0.78, 0.72, 0.66, 0.60, 0.54, 0.48] as [CGFloat] {
             let candidate = CGPoint(x: bounds.width / 2, y: bounds.height * fraction)
             if let point = groundPoint(at: candidate) {
                 setLaunchPoint(point)
@@ -462,7 +464,12 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
             fireworkPos0: lightPosition(0), fireworkColor0: lightColor(0),
             fireworkPos1: lightPosition(1), fireworkColor1: lightColor(1),
             fireworkPos2: lightPosition(2), fireworkColor2: lightColor(2),
-            frameParams: .zero
+            frameParams: .zero,
+            mirrorParams: SIMD4<Float>(
+                simulation.isRunning ? 1 : 0,
+                launchPoint?.y ?? 0,
+                1.0, 0
+            )
         )
         bridge.update(uniforms)
 

@@ -44,7 +44,7 @@ final class FireworkSimulation {
     /// Ground point marker (drawn whenever the show is not running).
     var markerPoint: SIMD3<Float>?
 
-    let duration: Float = 4.2
+    let duration: Float = 6.5
 
     private var sparkAccumulator: Float = 0
     private var smokeAccumulator: Float = 0
@@ -105,23 +105,23 @@ final class FireworkSimulation {
     private func updateLights() {
         let env = envelope()
         let base = launchPoint + SIMD3<Float>(0, 0.10, 0)
-        let column = launchPoint + SIMD3<Float>(0, 0.65 + 0.025 * sin(elapsed * 17.0), 0)
-        let crown = launchPoint + SIMD3<Float>(0, 1.55 + 0.04 * sin(elapsed * 11.0 + 0.8), 0)
+        let column = launchPoint + SIMD3<Float>(0, 0.80 + 0.025 * sin(elapsed * 17.0), 0)
+        let crown = launchPoint + SIMD3<Float>(0, 1.90 + 0.04 * sin(elapsed * 11.0 + 0.8), 0)
         lights = [
             FireworkLight(
                 position: base,
                 color: SIMD3(1.0, 0.52, 0.22),
-                intensity: env * 1.9 * (0.88 + 0.12 * sin(elapsed * 37.0))
+                intensity: env * 2.0 * (0.88 + 0.12 * sin(elapsed * 37.0))
             ),
             FireworkLight(
                 position: column,
                 color: SIMD3(1.0, 0.86, 0.62),
-                intensity: env * 1.5 * (0.90 + 0.10 * sin(elapsed * 23.0 + 1.3))
+                intensity: env * 1.7 * (0.90 + 0.10 * sin(elapsed * 23.0 + 1.3))
             ),
             FireworkLight(
                 position: crown,
                 color: SIMD3(1.0, 0.92, 0.80),
-                intensity: env * 1.1 * (0.88 + 0.12 * sin(elapsed * 29.0 + 2.1))
+                intensity: env * 1.4 * (0.88 + 0.12 * sin(elapsed * 29.0 + 2.1))
             )
         ]
     }
@@ -141,8 +141,9 @@ final class FireworkSimulation {
                 // Soft white-gold haze along the jet (cheap bloom-like glow).
                 let flicker = 0.78 + 0.22 * sin(elapsed * 19.0)
                 let haze: [(height: Float, radius: Float, alpha: Float)] = [
-                    (0.32, 0.16, 0.10), (0.78, 0.20, 0.08),
-                    (1.24, 0.22, 0.06), (1.70, 0.20, 0.045)
+                    (0.32, 0.16, 0.10), (0.85, 0.21, 0.085),
+                    (1.40, 0.24, 0.07), (1.95, 0.24, 0.055),
+                    (2.45, 0.20, 0.04)
                 ]
                 for (index, layer) in haze.enumerated() {
                     let sway = 0.025 * sin(elapsed * (7.0 + Float(index)) + Float(index))
@@ -176,38 +177,38 @@ final class FireworkSimulation {
 
     private func emit(dt: Float) {
         // Dense white/gold jet.
-        sparkAccumulator += dt * 1500.0
+        sparkAccumulator += dt * 2400.0
         var sparkCount = Int(sparkAccumulator)
         sparkAccumulator -= Float(sparkCount)
-        sparkCount = min(sparkCount, max(0, 5000 - sparks.count))
+        sparkCount = min(sparkCount, max(0, 9000 - sparks.count))
         for _ in 0..<sparkCount {
             let angle = nextRandom() * (2.0 * .pi)
             let conePick = nextRandom()
             let lateral: Float
-            if conePick < 0.70 {
-                lateral = rand(0.01, 0.16)
-            } else if conePick < 0.90 {
-                lateral = rand(0.16, 0.42)
+            if conePick < 0.60 {
+                lateral = rand(0.01, 0.20)
+            } else if conePick < 0.85 {
+                lateral = rand(0.20, 0.50)
             } else {
-                lateral = rand(0.42, 0.90)
+                lateral = rand(0.50, 1.10)
             }
             let direction = simd_normalize(SIMD3<Float>(cos(angle) * lateral, 1.0, sin(angle) * lateral))
             let speed: Float
-            if lateral < 0.2 {
-                speed = rand(2.8, 5.4)
-            } else if lateral < 0.5 {
-                speed = rand(2.2, 4.2)
+            if lateral < 0.22 {
+                speed = rand(3.2, 6.8)
+            } else if lateral < 0.55 {
+                speed = rand(2.5, 5.0)
             } else {
-                speed = rand(1.5, 3.0)
+                speed = rand(1.7, 3.6)
             }
             let start = launchPoint + SIMD3<Float>(rand(-0.025, 0.025), 0.03, rand(-0.025, 0.025))
-            if nextRandom() < 0.045 {
+            if nextRandom() < 0.055 {
                 // Slow orange ember that drifts away and falls.
                 sparks.append(FireworkParticle(
                     position: start, velocity: direction * speed * 0.55,
                     color: SIMD4<Float>(1.0, rand(0.35, 0.55), rand(0.12, 0.24), 3.2),
-                    size: rand(0.0014, 0.0030), kind: Kind.ember,
-                    age: 0, life: rand(2.0, 3.6)
+                    size: rand(0.0016, 0.0034), kind: Kind.ember,
+                    age: 0, life: rand(2.2, 4.0)
                 ))
             } else {
                 let pick = nextRandom()
@@ -222,33 +223,33 @@ final class FireworkSimulation {
                 let sizePick = nextRandom()
                 let size: Float
                 if sizePick < 0.78 {
-                    size = rand(0.0008, 0.0022)          // fine sparks (1-4 px)
+                    size = rand(0.0009, 0.0025)          // fine sparks (1-4 px)
                 } else if sizePick < 0.95 {
-                    size = rand(0.0022, 0.0038)
+                    size = rand(0.0025, 0.0042)
                 } else {
-                    size = rand(0.0040, 0.0060)          // occasional bright glint
+                    size = rand(0.0046, 0.0068)          // occasional bright glint
                 }
                 sparks.append(FireworkParticle(
                     position: start, velocity: direction * speed,
                     color: SIMD4<Float>(color.x, color.y, color.z, rand(4.5, 9.0)),
                     size: size, kind: Kind.spark,
-                    age: 0, life: rand(0.70, 1.90)
+                    age: 0, life: rand(0.80, 2.10)
                 ))
             }
         }
         // Smoke puffs.
-        smokeAccumulator += dt * 5.0
+        smokeAccumulator += dt * 6.0
         var puffCount = Int(smokeAccumulator)
         smokeAccumulator -= Float(puffCount)
         puffCount = min(puffCount, max(0, 200 - smoke.count))
         for _ in 0..<puffCount {
-            let position = launchPoint + SIMD3<Float>(rand(-0.12, 0.12), rand(0.40, 1.30), rand(-0.12, 0.12))
+            let position = launchPoint + SIMD3<Float>(rand(-0.15, 0.15), rand(0.45, 1.50), rand(-0.15, 0.15))
             smoke.append(FireworkParticle(
                 position: position,
-                velocity: SIMD3<Float>(rand(-0.10, 0.10), rand(0.35, 0.80), rand(-0.10, 0.10)),
+                velocity: SIMD3<Float>(rand(-0.10, 0.10), rand(0.35, 0.85), rand(-0.10, 0.10)),
                 color: SIMD4<Float>(0.74, 0.75, 0.78, rand(0.14, 0.24)),
                 size: rand(0.08, 0.16), kind: Kind.smoke,
-                age: 0, life: rand(2.6, 4.0)
+                age: 0, life: rand(2.8, 4.5)
             ))
         }
     }
@@ -282,10 +283,22 @@ final class FireworkSimulation {
                 p.velocity *= exp(-1.15 * dt)
             }
             p.position += p.velocity * dt
-            if (p.kind == Kind.spark || p.kind == Kind.ember), p.position.y < launchPoint.y - 0.35 {
-                list.remove(at: index)
-                index -= 1
-                continue
+            if p.kind == Kind.spark || p.kind == Kind.ember {
+                let floorY = launchPoint.y + 0.012
+                if p.position.y < floorY {
+                    if p.velocity.y < -0.6 {
+                        // Bounce once or twice with heavy damping; sparks then
+                        // skitter briefly on the floor before fading out.
+                        p.position.y = floorY
+                        p.velocity.y = -p.velocity.y * 0.30
+                        p.velocity.x *= 0.55
+                        p.velocity.z *= 0.55
+                    } else if p.position.y < launchPoint.y - 0.25 {
+                        list.remove(at: index)
+                        index -= 1
+                        continue
+                    }
+                }
             }
             list[index] = p
             index -= 1

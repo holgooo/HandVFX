@@ -34,6 +34,8 @@ struct EnvironmentLightUniforms {
     var fireworkColor2: SIMD4<Float> = .zero
     /// x = target width (px), y = target height (px), z = aspect, w = overlay active.
     var frameParams: SIMD4<Float> = .zero
+    /// x = planar mirror enabled, y = ground plane world Y, z = strength, w unused.
+    var mirrorParams: SIMD4<Float> = .zero
 }
 
 struct EnvironmentLightingMeshBuffers {
@@ -78,6 +80,7 @@ enum EnvironmentLightShaderSource {
         float4 fireworkPos2;
         float4 fireworkColor2;
         float4 frameParams;
+        float4 mirrorParams;
     };
     struct EnvMeshOut {
         float4 position [[position]];
@@ -631,6 +634,132 @@ enum EnvironmentLightShaderSource {
         }
         return half4(half3(rgb), alpha);
     }
+
+    // Planar mirror of the firework across the launch surface (floor/table).
+    // Same particle buffer as fw_particle_vertex, with Y reflected around
+    // mirrorParams.y and velocity.y flipped. Only sparks/embers and soft glows
+    // are mirrored; smoke, marker and ignition flash are skipped.
+    vertex FWOut fw_mirror_vertex(
+        uint vid [[vertex_id]],
+        uint instanceId [[instance_id]],
+        const device FWParticle* particles [[buffer(0)]],
+        constant EnvUniforms& u [[buffer(1)]]
+    ) {
+        FWParticle p = particles[instanceId];
+        float3 pos = p.position;
+        pos.y = 2.0 * u.mirrorParams.y - pos.y;
+        float3 vel = p.velocity;
+        vel.y = -vel.y;
+        FWOut out;
+        float4 clipP = u.viewProjection * float4(pos, 1.0);
+        float isStreak = (p.kind < 0.5 || (p.kind > 1.5 && p.kind < 2.5)) ? 1.0 : 0.0;
+        float4 clipQ = u.viewProjection * float4(pos - vel * 0.020 * isStreak, 1.0);
+        float aspect = max(u.frameParams.z, 0.01);
+        float2 ndcP = clipP.xy / max(clipP.w, 0.001);
+        float2 ndcQ = clipQ.xy / max(clipQ.w, 0.001);
+        float2 d = (ndcP - ndcQ) * float2(aspect, 1.0);
+        float len = length(d);
+        float widthScale = isStreak > 0.5 ? 2.6 : 1.0;
+        // Slightly wider than the real spark: a rough/wet floor blurs the
+        // reflected streak instead of producing a perfect mirror image.
+        float halfW = max(0.00015, p.size * u.params.z / max(clipP.w, 0.001) * widthScale * 1.35);
+        float2 dir = len > 0.0001 ? d / len : float2(1.0, 0.0);
+        float2 perp = float2(-dir.y, dir.x);
+        const float2 corners[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(-1.0, 1.0), float2(1.0, -1.0), float2(1.0, 1.0)
+        };
+        float2 corner = corners[vid % 6];
+        float2 centerA = ndcP * float2(aspect, 1.0);
+        float2 posA = centerA - dir * (len * 0.5)
+                    + dir * (corner.x * (len * 0.5 + halfW))
+                    + perp * (corner.y * halfW);
+        float2 posNdc = posA * float2(1.0 / aspect, 1.0);
+        out.position = float4(posNdc * clipP.w, clipP.z, clipP.w);
+        out.uv = corner;
+        out.color = p.color;
+        out.kind = p.kind;
+        out.viewDepth = clipP.w;
+        out.age = p.age;
+        out.life = p.life;
+        return out;
+    }
+    fragment half4 fw_mirror_fragment(
+        FWOut in [[stage_in]],
+        texture2d<float> depthMap [[texture(0)]],
+        texture2d<float> gMaterial [[texture(1)]],
+        texture2d<float> gPosition [[texture(2)]],
+        constant EnvUniforms& u [[buffer(1)]]
+    ) {
+        if (u.depthParams.x < 0.5 || u.mirrorParams.x < 0.5) { return half4(0.0h); }
+        float kind = in.kind;
+        bool isSpark = kind < 0.5 || (kind > 1.5 && kind < 2.5);
+        bool isGlow = kind > 3.5 && kind < 4.5;
+        if (!isSpark && !isGlow) { return half4(0.0h); }
+        float2 screenUV = clamp(in.position.xy / max(u.frameParams.xy, float2(1.0)), float2(0.0), float2(1.0));
+        float3 worldPos = float3(0.0);
+        float surfaceDistance = 0.0;
+        bool haveSurface = false;
+        if (u.depthParams.x > 0.5) {
+            float2 imgUV = float2(
+                dot(u.depthTransformX.xyz, float3(screenUV, 1.0)),
+                dot(u.depthTransformY.xyz, float3(screenUV, 1.0))
+            );
+            float d = depthMap.sample(envDepthSampler, clamp(imgUV, float2(0.0), float2(1.0))).r;
+            if (d > 0.08 && d < 8.0) {
+                float2 ndc = float2(screenUV.x * 2.0 - 1.0, 1.0 - screenUV.y * 2.0);
+                float3 viewPos = float3(
+                    ndc.x * d / max(u.params.y, 0.001),
+                    ndc.y * d / max(u.params.z, 0.001),
+                    -d
+                );
+                worldPos = (u.worldFromView * float4(viewPos, 1.0)).xyz;
+                surfaceDistance = d;
+                haveSurface = true;
+            }
+        }
+        if (!haveSurface) {
+            float4 gp = gPosition.sample(envLinear, screenUV);
+            if (gp.w > 0.5) {
+                worldPos = gp.xyz;
+                surfaceDistance = length(u.cameraPosition.xyz - worldPos);
+                haveSurface = true;
+            }
+        }
+        if (!haveSurface) { return half4(0.0h); }
+        // Only reflect on real pixels that sit on the horizontal placement plane.
+        if (abs(worldPos.y - u.mirrorParams.y) > 0.05 + 0.02 * surfaceDistance) {
+            return half4(0.0h);
+        }
+        float4 mat = gMaterial.sample(envLinear, screenUV);
+        float gloss = mat.w > 0.05 ? clamp(1.0 - mat.x, 0.0, 1.0) : 0.55;
+        float strength = clamp(gloss * 1.25, 0.0, 1.0) * u.mirrorParams.z;
+        float2 uv = in.uv;
+        float t = saturate(in.age / max(in.life, 0.001));
+        float fade = pow(max(1.0 - t, 0.0), 0.7);
+        float3 rgb;
+        float alpha;
+        if (isSpark) {
+            float core = exp(-(uv.x * uv.x * 3.2 + uv.y * uv.y * 14.0));
+            float halo = exp(-(uv.x * uv.x * 0.9 + uv.y * uv.y * 1.8)) * 0.14;
+            float ends = 1.0 - smoothstep(0.75, 1.0, abs(uv.x));
+            float twinkle = 0.7 + 0.3 * sin(in.age * 55.0 + in.color.r * 40.0 + in.color.b * 17.0);
+            float shape = (core + halo) * ends * fade * twinkle;
+            rgb = in.color.rgb * (in.color.w * shape);
+            float cool = smoothstep(0.35, 1.0, t);
+            rgb *= mix(float3(1.0), float3(1.0, 0.66, 0.36), cool);
+            alpha = saturate((core + halo * 0.7) * ends * fade * 0.8);
+        } else {
+            float r = length(uv);
+            float fall = exp(-r * r * 3.6) * (1.0 - smoothstep(0.72, 1.0, r));
+            float a = saturate(fall * in.color.w * 0.5);
+            rgb = in.color.rgb * a;
+            alpha = a;
+        }
+        rgb *= strength;
+        alpha *= strength;
+        return half4(half3(rgb), alpha);
+    }
     """
 }
 
@@ -643,6 +772,7 @@ final class EnvironmentLightingCore {
     private let shadeFragmentFunction: MTLFunction
     private var shadePipelines: [UInt: MTLRenderPipelineState] = [:]
     private let fireworkPipeline: MTLRenderPipelineState
+    private let fireworkMirrorPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private var gNormal: MTLTexture?
     private var gPosition: MTLTexture?
@@ -683,6 +813,18 @@ final class EnvironmentLightingCore {
         fireworkDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         fireworkDescriptor.colorAttachments[0].alphaBlendOperation = .add
         fireworkPipeline = try device.makeRenderPipelineState(descriptor: fireworkDescriptor)
+        let mirrorDescriptor = MTLRenderPipelineDescriptor()
+        mirrorDescriptor.vertexFunction = try function("fw_mirror_vertex")
+        mirrorDescriptor.fragmentFunction = try function("fw_mirror_fragment")
+        mirrorDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
+        mirrorDescriptor.colorAttachments[0].isBlendingEnabled = true
+        mirrorDescriptor.colorAttachments[0].sourceRGBBlendFactor = .one
+        mirrorDescriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        mirrorDescriptor.colorAttachments[0].rgbBlendOperation = .add
+        mirrorDescriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        mirrorDescriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        mirrorDescriptor.colorAttachments[0].alphaBlendOperation = .add
+        fireworkMirrorPipeline = try device.makeRenderPipelineState(descriptor: mirrorDescriptor)
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
         depthDescriptor.isDepthWriteEnabled = true
@@ -775,12 +917,26 @@ final class EnvironmentLightingCore {
             overlayEncoder.setVertexBuffer(overlay.particleBuffer, offset: 0, index: 0)
             overlayEncoder.setVertexBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
             overlayEncoder.setFragmentTexture(depthTexture ?? gPosition, index: 0)
+            overlayEncoder.setFragmentTexture(gMaterial, index: 1)
+            overlayEncoder.setFragmentTexture(gPosition, index: 2)
             overlayEncoder.setFragmentBytes(&mutableUniforms, length: MemoryLayout<EnvironmentLightUniforms>.stride, index: 1)
             if overlaySmoke > 0 {
                 overlayEncoder.drawPrimitives(
                     type: .triangle, vertexStart: 0, vertexCount: 6,
                     instanceCount: overlaySmoke, baseInstance: 0
                 )
+            }
+            // Planar mirror of the firework across the placement surface (floor
+            // or table). Rendered between smoke and the real sparks, masked to
+            // pixels whose real surface lies on that horizontal plane, and
+            // modulated by the mesh-classification gloss.
+            if overlayOther > 0, mutableUniforms.mirrorParams.x > 0.5 {
+                overlayEncoder.setRenderPipelineState(fireworkMirrorPipeline)
+                overlayEncoder.drawPrimitives(
+                    type: .triangle, vertexStart: 0, vertexCount: 6,
+                    instanceCount: overlayOther, baseInstance: overlaySmoke
+                )
+                overlayEncoder.setRenderPipelineState(fireworkPipeline)
             }
             if overlayOther > 0 {
                 overlayEncoder.drawPrimitives(
