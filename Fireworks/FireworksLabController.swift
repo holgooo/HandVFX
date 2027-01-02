@@ -5,6 +5,7 @@ import Metal
 import QuartzCore
 import simd
 import CoreVideo
+import ReplayKit
 @preconcurrency import ARKit
 @preconcurrency import RealityKit
 
@@ -24,6 +25,9 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
     @Published private(set) var gpuMilliseconds: Double = 0
     @Published private(set) var particleCount = 0
     @Published private(set) var errorText: String?
+    @Published private(set) var isScreenRecording = false
+    @Published private(set) var isSavingRecording = false
+    @Published private(set) var recordingNotice: String?
 
     private let bridge = EnvironmentLightingBridge()
     private let core: EnvironmentLightingCore?
@@ -85,6 +89,11 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
     }
 
     func stop() {
+        if RPScreenRecorder.shared().isRecording {
+            RPScreenRecorder.shared().discardRecording {}
+        }
+        isScreenRecording = false
+        isSavingRecording = false
         arView.session.pause()
         arView.renderCallbacks.postProcess = nil
         didInstallPostProcess = false
@@ -148,6 +157,7 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
     }
 
     func restartScan() {
+        guard !isScreenRecording, !isSavingRecording else { return }
         isScanComplete = false
         isFireworkPlaying = false
         hasLaunchPoint = false
@@ -183,6 +193,76 @@ final class FireworksLabController: NSObject, ObservableObject, ARSessionDelegat
         simulation.start(at: launchPoint)
         isFireworkPlaying = true
         errorText = nil
+    }
+
+    // MARK: - Screen recording (ReplayKit)
+
+    /// Toggles a ReplayKit screen recording of the AR fireworks view. Recording
+    /// captures the final post-processed AR image (fireworks, dynamic lighting,
+    /// shadows and reflections), not just the raw camera feed. When stopped the
+    /// movie is saved to Photos with the existing add-only PhotoSaver flow.
+    func toggleScreenRecording() {
+        guard isScanComplete, !isSavingRecording else { return }
+        if isScreenRecording {
+            stopScreenRecording()
+        } else {
+            startScreenRecording()
+        }
+    }
+
+    private func startScreenRecording() {
+        let recorder = RPScreenRecorder.shared()
+        guard recorder.isAvailable else {
+            errorText = "此设备暂不支持屏幕录制"
+            return
+        }
+        recorder.isMicrophoneEnabled = false
+        recorder.isCameraEnabled = false
+        errorText = nil
+        recorder.startRecording { [weak self] error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let error {
+                    self.errorText = "无法开始录制：\(error.localizedDescription)"
+                    self.isScreenRecording = false
+                } else {
+                    self.isScreenRecording = true
+                    self.errorText = nil
+                }
+            }
+        }
+    }
+
+    private func stopScreenRecording() {
+        guard isScreenRecording, !isSavingRecording else { return }
+        isSavingRecording = true
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HandVFX-fireworks-\(UUID().uuidString).mov")
+        RPScreenRecorder.shared().stopRecording(withOutput: url) { [weak self] error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isScreenRecording = false
+                if let error {
+                    self.isSavingRecording = false
+                    self.errorText = "录制保存失败：\(error.localizedDescription)"
+                    return
+                }
+                do {
+                    try await PhotoSaver.saveVideo(at: url)
+                    try? FileManager.default.removeItem(at: url)
+                    self.recordingNotice = "已保存到相册"
+                    let notice = self.recordingNotice
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 2_500_000_000)
+                        if self?.recordingNotice == notice { self?.recordingNotice = nil }
+                    }
+                } catch {
+                    let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    self.errorText = "录制文件已生成，但未能写入相册：\(detail)"
+                }
+                self.isSavingRecording = false
+            }
+        }
     }
 
     /// Called by the SwiftUI drag gesture. The point snaps onto a detected
